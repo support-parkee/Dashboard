@@ -23,13 +23,21 @@ import time
 import tempfile
 import subprocess
 import socket
+import getpass
+import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-IS_ON_JUMP = (socket.gethostname() == "admin-adg" or os.environ.get("USER") == "admin-adg")
+TSH_BIN = shutil.which("tsh") or ("/usr/local/bin/tsh" if os.path.exists("/usr/local/bin/tsh") else "tsh")
+IS_ON_JUMP = (
+    socket.gethostname() in ("admin-adg", "parkee")
+    or os.environ.get("USER") == "admin-adg"
+    or getpass.getuser() == "admin-adg"
+    or os.path.exists("/usr/local/bin/tsh")
+)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -179,7 +187,7 @@ def fetch_sheet_rows(sheet_name):
 def get_teleport_nodes():
     print("[*] Retrieving Teleport registered nodes from jump host...", flush=True)
     if IS_ON_JUMP:
-        cmd = ["tsh", "ls", "--format=json"]
+        cmd = [TSH_BIN, "ls", "--format=json"]
     else:
         cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", JUMP_HOST, "tsh ls --format=json"]
     try:
@@ -197,6 +205,8 @@ def get_teleport_nodes():
                     active_names.add(name.lower())
             print(f"[+] Loaded {len(active_names)} active Teleport hostnames.", flush=True)
             return active_names
+        else:
+            print(f"[-] tsh ls failed (rc={p.returncode}): {p.stderr.strip()}", flush=True)
     except Exception as e:
         print(f"[-] Failed to fetch Teleport nodes: {e}", flush=True)
     return set()
@@ -278,7 +288,7 @@ def check_single_server(row_info, teleport_nodes):
 
     # 1. SSH to primary server and run repmgr
     if IS_ON_JUMP:
-        cmd_repmgr = ["tsh", "ssh", f"support@{primary_host}", "repmgr -f /etc/repmgr-local.conf cluster show"]
+        cmd_repmgr = [TSH_BIN, "ssh", f"support@{primary_host}", "repmgr -f /etc/repmgr-local.conf cluster show"]
     else:
         cmd_repmgr = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", JUMP_HOST, f"tsh ssh support@{primary_host} 'repmgr -f /etc/repmgr-local.conf cluster show'"]
     try:
@@ -359,7 +369,7 @@ else:
     print("REPLAG_STATUS:unreachable")
 """
     if IS_ON_JUMP:
-        cmd_probe = ["tsh", "ssh", f"support@{primary_host}", "python3"]
+        cmd_probe = [TSH_BIN, "ssh", f"support@{primary_host}", "python3"]
     else:
         cmd_probe = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", JUMP_HOST, f"tsh ssh support@{primary_host} python3"]
     try:

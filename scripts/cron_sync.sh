@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -e
+export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 
 REPO_DIR="/home/admin-adg/dashboard-server-client"
 LOG_FILE="/home/admin-adg/dashboard_sync_cron.log"
