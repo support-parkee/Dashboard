@@ -404,18 +404,7 @@ else:
             conn_note = "Local & P2P tidak connect"
 
         result["conn_note"] = conn_note
-
-        existing_col_s = row_info.get("col_s_note", "").strip()
-        if conn_note:
-            if existing_col_s:
-                if conn_note.lower() not in existing_col_s.lower():
-                    result["note_col_s"] = f"{existing_col_s}; {conn_note}"
-                else:
-                    result["note_col_s"] = existing_col_s
-            else:
-                result["note_col_s"] = conn_note
-        else:
-            result["note_col_s"] = existing_col_s
+        result["note_col_s"] = row_info.get("col_s_note", "").strip()
 
         pawdog_active = "PAWDOG_STATUS:active" in probe_out
         result["autopromote"] = "Yes" if pawdog_active else "No"
@@ -434,14 +423,7 @@ else:
         result["autopromote"] = "No"
         result["replag"] = "-"
         result["conn_note"] = "Local & P2P tidak connect"
-        existing_col_s = row_info.get("col_s_note", "").strip()
-        if existing_col_s:
-            if "tidak connect" not in existing_col_s.lower():
-                result["note_col_s"] = f"{existing_col_s}; Local & P2P tidak connect"
-            else:
-                result["note_col_s"] = existing_col_s
-        else:
-            result["note_col_s"] = "Local & P2P tidak connect"
+        result["note_col_s"] = row_info.get("col_s_note", "").strip()
 
     print(f"[+] Row {row_idx} Done: {loc_name} | Repl: {result['replication']} | Auto: {result['autopromote']} | Lag: {result['replag']} | P2P: {result['p2p']}", flush=True)
     return result
@@ -450,7 +432,6 @@ else:
 def update_google_sheet(audited_rows, sheet_name):
     print(f"\n[*] Preparing batch updates for Google Sheet '{sheet_name}'...", flush=True)
     sheet_values = []
-    col_s_values = []
     for r in audited_rows:
         row_val = [
             r["loc_name"],
@@ -467,27 +448,19 @@ def update_google_sheet(audited_rows, sheet_name):
             r["notes"]
         ]
         sheet_values.append(row_val)
-        col_s_values.append([r.get("note_col_s", "")])
 
     start_row = 4
     end_row = 4 + len(sheet_values) - 1
     update_range = f"'{sheet_name}'!A{start_row}:L{end_row}"
-    update_s_range = f"'{sheet_name}'!S{start_row}:S{end_row}"
 
-    print(f"[*] Pushing updates to Google Sheet range {update_range} and {update_s_range} via Composio ({COMPOSIO_ACCOUNT})...", flush=True)
+    print(f"[*] Pushing updates to Google Sheet range {update_range} via Composio ({COMPOSIO_ACCOUNT})...", flush=True)
     resp1 = call_composio("GOOGLESHEETS_VALUES_UPDATE", {
         "spreadsheet_id": SPREADSHEET_ID,
         "range": update_range,
         "value_input_option": "USER_ENTERED",
         "values": sheet_values
     })
-    resp2 = call_composio("GOOGLESHEETS_VALUES_UPDATE", {
-        "spreadsheet_id": SPREADSHEET_ID,
-        "range": update_s_range,
-        "value_input_option": "USER_ENTERED",
-        "values": col_s_values
-    })
-    if resp1 is not None and resp2 is not None:
+    if resp1 is not None:
         print(f"[✓] Google Sheet '{sheet_name}' updated successfully!", flush=True)
         return True
     else:
