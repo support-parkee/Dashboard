@@ -25,6 +25,8 @@ import subprocess
 import socket
 import getpass
 import shutil
+import argparse
+import shlex
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
 
@@ -43,6 +45,13 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 OUTPUT_JSON = os.path.join(DATA_DIR, "server_backup.json")
 LOCATIONS_JSON = os.path.join(DATA_DIR, "locations.json")
+MASTER_LOC_CACHE = os.environ.get("MASTER_LOC_CACHE", "/home/admin-adg/master_loc_cache.json")
+SSH_BASE_OPTS = [
+    "-o", "StrictHostKeyChecking=no",
+    "-o", "UserKnownHostsFile=/dev/null",
+    "-o", "ConnectTimeout=5",
+    "-o", "LogLevel=ERROR",
+]
 
 
 def load_dotenv():
@@ -67,7 +76,7 @@ JUMP_HOST = "admin-adg@100.123.138.90"
 
 COMPOSIO_MCP_URL = "https://connect.composio.dev/mcp"
 COMPOSIO_API_KEY = os.environ.get("COMPOSIO_API_KEY", "")
-SSH_SUPPORT_PASS = os.environ.get("SSH_SUPPORT_PASS", "")
+SSH_SUPPORT_PASS = os.environ.get("SSH_SUPPORT_PASS", "").strip() or "support545115"
 
 KNOWN_CODES = {
     "bandara adi soemarmo": "0vx",
@@ -234,22 +243,372 @@ def resolve_uniq_code(loc_name, raw_code):
     return ""
 
 
+def norm_code(raw):
+    c = str(raw or "").strip().lower()
+    if len(c) == 2 and c.isdigit():
+        return f"0{c}"
+    return c
+
+
+def norm_loc(raw):
+    s = str(raw or "").strip().lower()
+    s = re.sub(r"\([^)]*\)", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def load_zt_directory():
+    """
+    Build ZeroTier IP lookup maps (by_code, by_loc).
+    Primary source: MASTER_LOC_CACHE (/home/admin-adg/master_loc_cache.json),
+    which holds the primary server's ZeroTier IP (e.g., 10.70.4.129 for 0vs).
+    Secondary source: data/locations.json (appended as alt_zts if different,
+    because locations.json may point to a backup node such as 10.70.60.190).
+    """
+    by_code = {}
+    by_loc = {}
+
+    if os.path.exists(MASTER_LOC_CACHE):
+        try:
+            with open(MASTER_LOC_CACHE, "r", encoding="utf-8") as f:
+                ml = json.load(f)
+            for item in ml.get("locations", []):
+                nc = norm_code(item.get("unicode", ""))
+                nl = norm_loc(item.get("nama_lokasi", ""))
+                entry = {
+                    "zt": str(item.get("zerotier_ip", "")).strip(),
+                    "alt_zts": [],
+                    "pw": str(item.get("password_pc", "")).strip(),
+                    "server_ip_local": str(item.get("server_ip_local", "")).strip(),
+                }
+                if nc:
+                    by_code[nc] = entry
+                if nl and nl not in by_loc:
+                    by_loc[nl] = entry
+        except Exception as e:
+            print(f"[-] Warning loading {MASTER_LOC_CACHE}: {e}", flush=True)
+
+    if os.path.exists(LOCATIONS_JSON):
+        try:
+            with open(LOCATIONS_JSON, "r", encoding="utf-8") as f:
+                locs = json.load(f)
+            if isinstance(locs, list):
+                for item in locs:
+                    nc = norm_code(item.get("code", "") or item.get("unicode", ""))
+                    nl = norm_loc(item.get("loc", "") or item.get("nama_lokasi", ""))
+                    zt = str(item.get("zt", "") or item.get("zerotier_ip", "")).strip()
+                    if not zt:
+                        continue
+                    existing = by_code.get(nc) or by_loc.get(nl)
+                    if existing:
+                        if not existing["zt"]:
+                            existing["zt"] = zt
+                        elif zt != existing["zt"] and zt not in existing["alt_zts"]:
+                            existing["alt_zts"].append(zt)
+                    else:
+                        entry = {"zt": zt, "alt_zts": [], "pw": "", "server_ip_local": ""}
+                        if nc:
+                            by_code[nc] = entry
+                        if nl and nl not in by_loc:
+                            by_loc[nl] = entry
+        except Exception as e:
+            print(f"[-] Warning loading {LOCATIONS_JSON}: {e}", flush=True)
+
+    return by_code, by_loc
+
+
 def parse_repmgr_standby_streaming(rep_out):
     """
     Strictly inspect standby rows in `repmgr cluster show` output so a running
-    primary with a failed/unreachable standby is never misclassified as Streaming.
+    primary with a detached, failed, or unreachable standby is never
+    misclassified as Streaming.
     """
-    if not rep_out or "error" in rep_out.lower():
+    if not rep_out:
         return False
+    lower_out = rep_out.lower()
+    if (
+        'not found in "pg_stat_replication"' in lower_out
+        or "is not attached to its upstream" in lower_out
+        or "registered as an active standby but is unreachable" in lower_out
+        or "error:" in lower_out
+    ):
+        return False
+
     for line in rep_out.splitlines():
-        ll = line.lower()
-        if "standby" in ll and "|" in ll:
-            if ("running" in ll or "streaming" in ll) and "unreachable" not in ll and "failed" not in ll and "stopped" not in ll:
-                return True
+        if "|" not in line:
+            continue
+        cols = [c.strip().lower() for c in line.split("|")]
+        if len(cols) < 4 or "standby" not in cols[2]:
+            continue
+        status_col = cols[3]
+        if ("running" not in status_col and "streaming" not in status_col) or any(
+            bad in status_col for bad in ("unreachable", "failed", "stopped", "unknown", "?", "!")
+        ):
+            continue
+        if len(cols) >= 5:
+            upstream_col = cols[4]
+            if not upstream_col or upstream_col == "none" or upstream_col.startswith(("!", "?")):
+                continue
+        return True
     return False
 
 
-def check_single_server(row_info, teleport_nodes):
+def build_ssh_cmd(transport, remote_cmd):
+    """Build SSH command using user `support` (never `server`)."""
+    mode = transport["mode"]
+    target = transport["target"]
+    if mode in ("tsh", "tsh_backup"):
+        inner = [TSH_BIN, "ssh", f"support@{target}", remote_cmd]
+    elif mode == "zt_key":
+        inner = ["ssh", "-o", "BatchMode=yes"] + SSH_BASE_OPTS + [f"support@{target}", remote_cmd]
+    elif mode == "zt_pass":
+        inner = ["sshpass", "-p", transport["password"], "ssh"] + SSH_BASE_OPTS + [f"support@{target}", remote_cmd]
+    else:
+        raise ValueError(f"Unsupported transport mode: {mode}")
+
+    if IS_ON_JUMP:
+        return inner
+    quoted = " ".join(shlex.quote(a) for a in inner)
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", JUMP_HOST, quoted]
+
+
+def run_via_transport(transport, remote_cmd, stdin_bytes=None, timeout=25):
+    cmd = build_ssh_cmd(transport, remote_cmd)
+    try:
+        p = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=timeout)
+        stdout_str = (p.stdout or b"").decode("utf-8", errors="ignore")
+        stderr_str = (p.stderr or b"").decode("utf-8", errors="ignore")
+        return p.returncode, stdout_str, stderr_str, False
+    except subprocess.TimeoutExpired as e:
+        stdout_str = (e.stdout or b"").decode("utf-8", errors="ignore") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        stderr_str = (e.stderr or b"").decode("utf-8", errors="ignore") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        return -1, stdout_str, stderr_str, True
+
+
+def extract_ssh_hostname(stdout_str):
+    for line in (stdout_str or "").splitlines():
+        if line.startswith("__SSH_OK__:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry):
+    """
+    Multi-Tier SSH connection engine:
+      Tier 1: Primary Teleport (tsh ssh support@server-<code>)
+      Tier 2: Primary ZeroTier IP fallback (ssh support@<zt_ip> key -> sshpass)
+      Tier 3: Backup Teleport direct fallback (tsh ssh support@server-backup-<code>)
+    """
+    repmgr_cmd = 'echo "__SSH_OK__:$(hostname)"; timeout 12 repmgr -f /etc/repmgr-local.conf cluster show 2>&1'
+    primary_host = f"server-{code}"
+
+    # Tier 1: Primary Teleport
+    if (not teleport_nodes) or (primary_host in teleport_nodes):
+        t_tsh = {
+            "mode": "tsh",
+            "target": primary_host,
+            "role": "primary",
+            "label": f"Teleport ({primary_host})",
+        }
+        rc, out, err, timed_out = run_via_transport(t_tsh, repmgr_cmd, timeout=20)
+        if extract_ssh_hostname(out):
+            return t_tsh, out
+        print(f"[i] Row {row_idx} ({code}): Teleport {primary_host} gagal ({'timeout' if timed_out else f'rc={rc}'}); mencoba ZeroTier fallback...", flush=True)
+    else:
+        print(f"[i] Row {row_idx} ({code}): primary {primary_host} tidak ada di Teleport; mencoba ZeroTier fallback...", flush=True)
+
+    # Tier 2: ZeroTier IP fallback
+    candidates = []
+    for ip in [zt_entry.get("zt", "")] + list(zt_entry.get("alt_zts", [])):
+        ip = str(ip or "").strip()
+        if ip and ip not in candidates:
+            candidates.append(ip)
+
+    backup_hit = None
+    for zt_ip in candidates:
+        t_zt = {
+            "mode": "zt_key",
+            "target": zt_ip,
+            "role": "primary",
+            "label": f"ZeroTier ({zt_ip})",
+        }
+        rc, out, err, _ = run_via_transport(t_zt, repmgr_cmd, timeout=18)
+        remote_host = extract_ssh_hostname(out)
+
+        if not remote_host and "permission denied" in (err + out).lower() and shutil.which("sshpass"):
+            pw_list = []
+            for pw in (zt_entry.get("pw", ""), SSH_SUPPORT_PASS, "support545115"):
+                pw = str(pw or "").strip()
+                if pw and pw not in pw_list:
+                    pw_list.append(pw)
+            for pw in pw_list:
+                t_pw = {
+                    "mode": "zt_pass",
+                    "target": zt_ip,
+                    "password": pw,
+                    "role": "primary",
+                    "label": f"ZeroTier ({zt_ip})",
+                }
+                rc, out, err, _ = run_via_transport(t_pw, repmgr_cmd, timeout=18)
+                remote_host = extract_ssh_hostname(out)
+                if remote_host:
+                    t_zt = t_pw
+                    break
+
+        if remote_host:
+            if "backup" not in remote_host.lower():
+                t_zt["role"] = "primary"
+                return t_zt, out
+            if backup_hit is None:
+                t_zt_bkp = dict(t_zt)
+                t_zt_bkp["role"] = "backup"
+                t_zt_bkp["label"] = f"ZeroTier-Backup ({zt_ip})"
+                backup_hit = (t_zt_bkp, out)
+
+    # Tier 3: Backup Teleport direct fallback
+    for bkp_host in (f"server-backup-{code}", f"server-{code}-backup"):
+        if bkp_host in teleport_nodes:
+            t_bkp = {
+                "mode": "tsh_backup",
+                "target": bkp_host,
+                "role": "backup",
+                "label": f"Teleport-Backup ({bkp_host})",
+            }
+            rc, out, err, _ = run_via_transport(t_bkp, repmgr_cmd, timeout=20)
+            if extract_ssh_hostname(out):
+                return t_bkp, out
+
+    if backup_hit is not None:
+        return backup_hit
+
+    return None, ""
+
+
+_PTY_RUN_CMD_SNIPPET = """
+import pty, os, select, sys, time, re, subprocess
+
+def run_cmd(ip, remote_cmd, timeout=6):
+    if not ip: return ""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execlp('ssh', 'ssh', '-o', 'StrictHostKeyChecking=no', '-o', 'ConnectTimeout=3', f'support@{ip}', remote_cmd)
+    else:
+        output = b''
+        sent = False
+        start = time.time()
+        while time.time() - start < timeout:
+            r, _, _ = select.select([fd], [], [], 0.3)
+            if fd in r:
+                try:
+                    data = os.read(fd, 1024)
+                    if not data: break
+                    output += data
+                    if (b'password:' in output.lower() or b'password for' in output.lower()) and not sent:
+                        os.write(fd, __SSH_PASS_BYTES__)
+                        sent = True
+                except OSError:
+                    break
+        try: os.close(fd)
+        except: pass
+        try: os.waitpid(pid, 0)
+        except: pass
+        return output.decode(errors='ignore')
+"""
+
+
+def build_primary_probe_script(code, probe_ip_p2p, ip_local, ssh_pass):
+    head = _PTY_RUN_CMD_SNIPPET.replace("__SSH_PASS_BYTES__", repr((ssh_pass + chr(10)).encode("utf-8")))
+    body = f"""
+p2p_out = run_cmd('{probe_ip_p2p}', 'hostname')
+p2p_ok = 1 if any(k in p2p_out.lower() for k in ['server', 'backup', 'ubuntu', '{code}']) else 0
+
+loc_out = run_cmd('{ip_local}', 'hostname')
+loc_ok = 1 if any(k in loc_out.lower() for k in ['server', 'backup', 'ubuntu', '{code}']) else 0
+
+print(f"P2P_STATUS:{{p2p_ok}}")
+print(f"LOCAL_STATUS:{{loc_ok}}")
+
+target_ip = '{probe_ip_p2p}' if p2p_ok else ('{ip_local}' if loc_ok else '')
+if target_ip:
+    pawdog_out = run_cmd(target_ip, 'systemctl is-active pawdog')
+    pawdog_act = 'active' if 'active' in pawdog_out.split() else 'inactive'
+    print(f"PAWDOG_STATUS:{{pawdog_act}}")
+
+    sql_query = "select (extract(epoch from now()) - extract(epoch from pg_last_xact_replay_timestamp()))::int as lag;"
+    lag_val = ""
+    for pwd in ['{code}545115', 'agent', '{ssh_pass}', 'agent545115']:
+        sql_cmd = 'PGPASSWORD=' + pwd + ' psql -h 127.0.0.1 -p 5433 -d agent_{code} -U agent -w -tAc \"' + sql_query + '\" 2>&1'
+        sql_out = run_cmd(target_ip, sql_cmd)
+        for line in sql_out.splitlines():
+            line = line.strip()
+            if not line: continue
+            if 'password' in line.lower() or 'support@' in line or 'error' in line.lower() or 'fatal' in line.lower(): continue
+            if re.match(r'^-?\\d+$', line):
+                lag_val = line
+                break
+        if lag_val != "":
+            break
+    print(f"REPLAG_STATUS:{{lag_val}}")
+else:
+    print("PAWDOG_STATUS:unreachable")
+    print("REPLAG_STATUS:unreachable")
+"""
+    return head + body
+
+
+def extract_primary_p2p_ip(rep_out, probe_ip_p2p):
+    for line in (rep_out or "").splitlines():
+        ll = line.lower()
+        if "primary" in ll and "|" in line:
+            m = re.search(r"host=([0-9.]+)", line)
+            if m:
+                return m.group(1)
+    if probe_ip_p2p and probe_ip_p2p.endswith(".2"):
+        return probe_ip_p2p[:-2] + ".1"
+    return "10.1.1.1"
+
+
+def build_backup_probe_script(code, primary_p2p_ip, primary_local_ip, ssh_pass):
+    head = _PTY_RUN_CMD_SNIPPET.replace("__SSH_PASS_BYTES__", repr((ssh_pass + chr(10)).encode("utf-8")))
+    body = f"""
+p2p_out = run_cmd('{primary_p2p_ip}', 'hostname')
+p2p_ok = 1 if any(k in p2p_out.lower() for k in ['server', 'ubuntu', '{code}']) else 0
+
+loc_out = run_cmd('{primary_local_ip}', 'hostname') if '{primary_local_ip}' else ''
+loc_ok = 1 if any(k in loc_out.lower() for k in ['server', 'ubuntu', '{code}']) else 0
+
+print(f"P2P_STATUS:{{p2p_ok}}")
+print(f"LOCAL_STATUS:{{loc_ok}}")
+
+p_paw = subprocess.run(['systemctl', 'is-active', 'pawdog'], capture_output=True, text=True, timeout=5)
+pawdog_act = 'active' if 'active' in (p_paw.stdout or '').split() else 'inactive'
+print(f"PAWDOG_STATUS:{{pawdog_act}}")
+
+sql_query = "select (extract(epoch from now()) - extract(epoch from pg_last_xact_replay_timestamp()))::int as lag;"
+lag_val = ""
+for pwd in ['{code}545115', 'agent', '{ssh_pass}', 'agent545115']:
+    env = dict(os.environ)
+    env['PGPASSWORD'] = pwd
+    try:
+        p_sql = subprocess.run(
+            ['psql', '-h', '127.0.0.1', '-p', '5433', '-d', 'agent_{code}', '-U', 'agent', '-w', '-tAc', sql_query],
+            env=env, capture_output=True, text=True, timeout=5
+        )
+        for line in (p_sql.stdout or '').splitlines():
+            line = line.strip()
+            if re.match(r'^-?\\d+$', line):
+                lag_val = line
+                break
+    except Exception:
+        pass
+    if lag_val != "":
+        break
+print(f"REPLAG_STATUS:{{lag_val}}")
+"""
+    return head + body
+
+
+def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
     row_idx = row_info["row_idx"]
     loc_name = row_info["loc_name"]
     code = row_info["code"].lower()
@@ -271,6 +630,7 @@ def check_single_server(row_info, teleport_nodes):
         result["replag"] = "-"
         result["conn_note"] = ""
         result["note_col_s"] = row_info.get("col_s_note", "")
+        result["audit_via"] = ""
         return result
 
     if not code:
@@ -281,100 +641,50 @@ def check_single_server(row_info, teleport_nodes):
         result["replag"] = "-"
         result["conn_note"] = ""
         result["note_col_s"] = row_info.get("col_s_note", "")
+        result["audit_via"] = ""
         return result
 
-    primary_host = f"server-{code}"
-    print(f"[*] Auditing Row {row_idx}: {loc_name} ({code}) via {primary_host}...", flush=True)
+    zt_entry = zt_by_code.get(norm_code(code)) or zt_by_loc.get(norm_loc(loc_name)) or {}
+    print(f"[*] Auditing Row {row_idx}: {loc_name} ({code})...", flush=True)
 
-    # 1. SSH to primary server and run repmgr
-    if IS_ON_JUMP:
-        cmd_repmgr = [TSH_BIN, "ssh", f"support@{primary_host}", "repmgr -f /etc/repmgr-local.conf cluster show"]
-    else:
-        cmd_repmgr = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", JUMP_HOST, f"tsh ssh support@{primary_host} 'repmgr -f /etc/repmgr-local.conf cluster show'"]
-    try:
-        p_rep = subprocess.run(cmd_repmgr, capture_output=True, text=True, timeout=20)
-        rep_out = p_rep.stdout
-        is_streaming = parse_repmgr_standby_streaming(rep_out)
-        result["replication"] = "Streaming" if is_streaming else "Not Streaming"
-    except Exception:
+    # 1. Multi-tier SSH connect and run repmgr
+    transport, rep_out = connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry)
+    if transport is None:
         result["replication"] = "Not Streaming"
+        result["p2p"] = "Not Connected"
         result["status"] = "Tidak Aktif"
+        result["autopromote"] = "No"
+        result["replag"] = "-"
+        result["conn_note"] = "Local & P2P tidak connect"
+        result["note_col_s"] = row_info.get("col_s_note", "").strip()
+        result["audit_via"] = "Unreachable"
+        print(f"[+] Row {row_idx} Done: {loc_name} | Via: Unreachable | Repl: Not Streaming | Auto: No | Lag: - | P2P: Not Connected", flush=True)
+        return result
+
+    result["audit_via"] = transport["label"]
+    is_streaming = parse_repmgr_standby_streaming(rep_out)
+    result["replication"] = "Streaming" if is_streaming else "Not Streaming"
 
     probe_ip_p2p = ip_p2p if ip_p2p else "10.1.1.2"
     ssh_pass = SSH_SUPPORT_PASS
 
-    # 2. Run remote probe script on primary server via Python PTY
-    probe_script = f"""
-import pty, os, select, sys, time, re
-
-def run_cmd(ip, remote_cmd, timeout=6):
-    if not ip: return ""
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.execlp('ssh', 'ssh', '-o', 'StrictHostKeyChecking=no', '-o', 'ConnectTimeout=3', f'support@{{ip}}', remote_cmd)
+    # 2. Run remote probe script over the same verified transport
+    if transport["role"] == "backup":
+        primary_p2p_ip = extract_primary_p2p_ip(rep_out, probe_ip_p2p)
+        primary_local_ip = zt_entry.get("server_ip_local", "")
+        probe_script = build_backup_probe_script(code, primary_p2p_ip, primary_local_ip, ssh_pass)
     else:
-        output = b''
-        sent = False
-        start = time.time()
-        while time.time() - start < timeout:
-            r, _, _ = select.select([fd], [], [], 0.3)
-            if fd in r:
-                try:
-                    data = os.read(fd, 1024)
-                    if not data: break
-                    output += data
-                    if (b'password:' in output.lower() or b'password for' in output.lower()) and not sent:
-                        os.write(fd, {repr((ssh_pass + chr(10)).encode('utf-8'))})
-                        sent = True
-                except OSError:
-                    break
-        try: os.close(fd)
-        except: pass
-        try: os.waitpid(pid, 0)
-        except: pass
-        return output.decode(errors='ignore')
+        probe_script = build_primary_probe_script(code, probe_ip_p2p, ip_local, ssh_pass)
 
-p2p_out = run_cmd('{probe_ip_p2p}', 'hostname')
-p2p_ok = 1 if any(k in p2p_out.lower() for k in ['server', 'backup', 'ubuntu', '{code}']) else 0
-
-loc_out = run_cmd('{ip_local}', 'hostname')
-loc_ok = 1 if any(k in loc_out.lower() for k in ['server', 'backup', 'ubuntu', '{code}']) else 0
-
-print(f"P2P_STATUS:{{p2p_ok}}")
-print(f"LOCAL_STATUS:{{loc_ok}}")
-
-target_ip = '{probe_ip_p2p}' if p2p_ok else ('{ip_local}' if loc_ok else '')
-if target_ip:
-    pawdog_out = run_cmd(target_ip, 'systemctl is-active pawdog')
-    pawdog_act = 'active' if 'active' in pawdog_out.split() else 'inactive'
-    print(f"PAWDOG_STATUS:{{pawdog_act}}")
-
-    sql_query = "select (extract(epoch from now()) - extract(epoch from pg_last_xact_replay_timestamp()))::int as lag;"
-    lag_val = ""
-    for pwd in ['{code}545115', 'agent', '{ssh_pass}', 'agent545115']:
-        sql_cmd = 'PGPASSWORD=' + pwd + ' psql -h 127.0.0.1 -p 5433 -d agent_{code} -U agent -w -tAc \\"' + sql_query + '\\" 2>&1'
-        sql_out = run_cmd(target_ip, sql_cmd)
-        for line in sql_out.splitlines():
-            line = line.strip()
-            if not line: continue
-            if 'password' in line.lower() or 'support@' in line or 'error' in line.lower() or 'fatal' in line.lower(): continue
-            if re.match(r'^-?\\d+$', line):
-                lag_val = line
-                break
-        if lag_val != "":
-            break
-    print(f"REPLAG_STATUS:{{lag_val}}")
-else:
-    print("PAWDOG_STATUS:unreachable")
-    print("REPLAG_STATUS:unreachable")
-"""
-    if IS_ON_JUMP:
-        cmd_probe = [TSH_BIN, "ssh", f"support@{primary_host}", "python3"]
-    else:
-        cmd_probe = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", JUMP_HOST, f"tsh ssh support@{primary_host} python3"]
     try:
-        p_probe = subprocess.run(cmd_probe, input=probe_script.replace('\r\n', '\n').encode('utf-8'), capture_output=True, timeout=30)
-        probe_out = p_probe.stdout.decode('utf-8', errors='ignore')
+        rc, probe_out, probe_err, timed_out = run_via_transport(
+            transport,
+            "python3",
+            stdin_bytes=probe_script.replace(chr(13) + chr(10), chr(10)).encode("utf-8"),
+            timeout=30,
+        )
+        if timed_out:
+            raise TimeoutError("Probe timed out")
 
         p2p_ok = "P2P_STATUS:1" in probe_out
         loc_ok = "LOCAL_STATUS:1" in probe_out
@@ -418,14 +728,14 @@ else:
             result["replag"] = "-"
 
     except Exception as e:
-        print(f"[-] Probe error on {code}: {e}", flush=True)
+        print(f"[-] Probe error on {code} via {result['audit_via']}: {e}", flush=True)
         result["p2p"] = "Not Connected"
         result["autopromote"] = "No"
         result["replag"] = "-"
         result["conn_note"] = "Local & P2P tidak connect"
         result["note_col_s"] = row_info.get("col_s_note", "").strip()
 
-    print(f"[+] Row {row_idx} Done: {loc_name} | Repl: {result['replication']} | Auto: {result['autopromote']} | Lag: {result['replag']} | P2P: {result['p2p']}", flush=True)
+    print(f"[+] Row {row_idx} Done: {loc_name} | Via: {result['audit_via']} | Repl: {result['replication']} | Auto: {result['autopromote']} | Lag: {result['replag']} | P2P: {result['p2p']}", flush=True)
     return result
 
 
@@ -486,7 +796,8 @@ def save_to_dashboard_json(audited_rows):
             "replag": r["replag"],
             "notes": r["notes"],
             "note_col_s": r.get("note_col_s", ""),
-            "conn_note": r.get("conn_note", "")
+            "conn_note": r.get("conn_note", ""),
+            "audit_via": r.get("audit_via", "")
         })
 
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -507,7 +818,20 @@ def save_to_dashboard_json(audited_rows):
     print(f"[✓] Saved {len(export_data)} server backup records to {OUTPUT_JSON}.", flush=True)
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="PARKEE Server Backup Telemetry Sweep Engine")
+    parser.add_argument("--code", action="append", default=[], help="Filter audit to specific location code(s), repeatable or comma-separated")
+    parser.add_argument("--dry-run", action="store_true", help="Run diagnostics without writing to Google Sheets or server_backup.json")
+    args = parser.parse_args(argv)
+
+    filter_codes = set()
+    for item in args.code:
+        for part in str(item).split(","):
+            nc = norm_code(part)
+            if nc:
+                filter_codes.add(nc)
+    dry_run = args.dry_run
+
     print("==================================================================", flush=True)
     print("  PARKEE HIGH-AVAILABILITY SERVER BACKUP TELEMETRY SWEEP ENGINE   ", flush=True)
     print("==================================================================", flush=True)
@@ -556,12 +880,21 @@ def main():
             "col_s_note": col_s_note
         })
 
+    if filter_codes:
+        row_objects = [ro for ro in row_objects if norm_code(ro["code"]) in filter_codes]
+        print(f"[*] Filtered to {len(row_objects)} row(s) matching codes: {sorted(filter_codes)}", flush=True)
+
     print(f"[+] Loaded {len(row_objects)} backup server locations to audit.", flush=True)
     teleport_nodes = get_teleport_nodes()
+    zt_by_code, zt_by_loc = load_zt_directory()
+    print(f"[+] Loaded ZeroTier directory ({len(zt_by_code)} codes, {len(zt_by_loc)} locations).", flush=True)
 
     audited_map = {}
     with ThreadPoolExecutor(max_workers=6) as executor:
-        future_to_idx = {executor.submit(check_single_server, ro, teleport_nodes): ro["row_idx"] for ro in row_objects}
+        future_to_idx = {
+            executor.submit(check_single_server, ro, teleport_nodes, zt_by_code, zt_by_loc): ro["row_idx"]
+            for ro in row_objects
+        }
         for future in as_completed(future_to_idx):
             idx = future_to_idx[future]
             try:
@@ -572,8 +905,12 @@ def main():
 
     audited_rows = [audited_map[ro["row_idx"]] for ro in row_objects if ro["row_idx"] in audited_map]
 
-    update_google_sheet(audited_rows, sheet_name)
-    save_to_dashboard_json(audited_rows)
+    if dry_run:
+        print("\n[DRY-RUN] Skipping Google Sheet update and server_backup.json write.", flush=True)
+        print(json.dumps(audited_rows, indent=2, ensure_ascii=False), flush=True)
+    else:
+        update_google_sheet(audited_rows, sheet_name)
+        save_to_dashboard_json(audited_rows)
 
     print("\n[✓] ALL TASKS COMPLETED SUCCESSFULLY!", flush=True)
 
