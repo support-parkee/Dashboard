@@ -14,6 +14,7 @@ import tempfile
 import datetime
 import urllib.request
 import urllib.parse
+import urllib.error
 import http.cookiejar
 import socket
 
@@ -122,63 +123,94 @@ def clean_loc_name(instance_str):
     return s or instance_str
 
 
+def login_grafana(max_attempts=3):
+    login_payload = json.dumps({"user": GRAFANA_USER, "password": GRAFANA_PASS}).encode("utf-8")
+    for attempt in range(1, max_attempts + 1):
+        print(f"[{datetime.datetime.now()}] Logging into Grafana (attempt {attempt}/{max_attempts})...")
+        cj = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+        login_req = urllib.request.Request(
+            f"{GRAFANA_URL}/login",
+            data=login_payload,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with opener.open(login_req, timeout=20) as res:
+                if res.status != 200:
+                    raise RuntimeError(f"Login failed: HTTP {res.status}")
+            return opener
+        except Exception as e:
+            print(f"Login error (attempt {attempt}/{max_attempts}): {e}", file=sys.stderr)
+            if attempt < max_attempts:
+                time.sleep(3 * attempt)
+    return None
+
+
 def fetch_telemetry():
     if not GRAFANA_PASS:
         print("Error: GRAFANA_PASS not configured in .env or environment.", file=sys.stderr)
         return False
 
-    max_attempts = 3
+    query_plan = [
+        ("max by (instance) (node_hwmon_temp_celsius) or max by (instance) (node_thermal_zone_temp)", 45, "40s", 8, "combined (hwmon or thermal)"),
+        ("max by (instance) (node_hwmon_temp_celsius) or max by (instance) (node_thermal_zone_temp)", 60, "55s", 15, "combined (hwmon or thermal)"),
+        ("max by (instance) (node_hwmon_temp_celsius) or max by (instance) (node_thermal_zone_temp)", 75, "70s", 20, "combined (hwmon or thermal)"),
+        ("max by (instance) (node_hwmon_temp_celsius)", 60, "55s", 25, "hwmon fallback"),
+        ("max by (instance) (node_thermal_zone_temp)", 60, "55s", 0, "thermal_zone fallback"),
+    ]
+    max_attempts = len(query_plan)
+    opener = None
     results = []
 
-    for attempt in range(1, max_attempts + 1):
-        print(f"[{datetime.datetime.now()}] Logging into Grafana (attempt {attempt}/{max_attempts})...")
-        cj = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    for idx, (query, http_timeout, prom_timeout, wait_sec, label) in enumerate(query_plan, 1):
+        if opener is None:
+            opener = login_grafana(max_attempts=3)
+            if opener is None:
+                return False
 
-        login_payload = {"user": GRAFANA_USER, "password": GRAFANA_PASS}
-        login_req = urllib.request.Request(
-            f"{GRAFANA_URL}/login",
-            data=json.dumps(login_payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"}
-        )
+        print(f"Querying Prometheus temperature metrics ({label}, attempt {idx}/{max_attempts}, timeout={http_timeout}s)...")
+        query_url = f"{GRAFANA_URL}/api/datasources/proxy/3/api/v1/query?" + urllib.parse.urlencode({
+            "query": query,
+            "timeout": prom_timeout,
+        })
+        query_req = urllib.request.Request(query_url, headers={"X-Grafana-Org-Id": "3"})
 
         try:
-            with opener.open(login_req, timeout=15) as res:
-                if res.status != 200:
-                    raise RuntimeError(f"Login failed: HTTP {res.status}")
-        except Exception as e:
-            print(f"Login error (attempt {attempt}/{max_attempts}): {e}", file=sys.stderr)
-            if attempt < max_attempts:
-                time.sleep(3 * attempt)
+            with opener.open(query_req, timeout=http_timeout) as res:
+                resp_data = json.loads(res.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            print(f"Query error (attempt {idx}/{max_attempts}): {e}", file=sys.stderr)
+            if e.code in (401, 403):
+                opener = None
+            if idx < max_attempts:
+                time.sleep(wait_sec)
                 continue
             return False
-
-        print("Querying Prometheus temperature metrics...")
-        query = "max by (instance) (node_hwmon_temp_celsius or node_thermal_zone_temp)"
-        query_url = f"{GRAFANA_URL}/api/datasources/proxy/3/api/v1/query?" + urllib.parse.urlencode({"query": query})
-
-        query_req = urllib.request.Request(query_url, headers={"X-Grafana-Org-Id": "3"})
-        try:
-            with opener.open(query_req, timeout=35) as res:
-                resp_data = json.loads(res.read().decode("utf-8"))
+        except urllib.error.URLError as e:
+            print(f"Query error (attempt {idx}/{max_attempts}): {e}", file=sys.stderr)
+            if not isinstance(e.reason, (TimeoutError, socket.timeout)):
+                opener = None
+            if idx < max_attempts:
+                time.sleep(wait_sec)
+                continue
+            return False
         except Exception as e:
-            print(f"Query error (attempt {attempt}/{max_attempts}): {e}", file=sys.stderr)
-            if attempt < max_attempts:
-                time.sleep(3 * attempt)
+            print(f"Query error (attempt {idx}/{max_attempts}): {e}", file=sys.stderr)
+            if idx < max_attempts:
+                time.sleep(wait_sec)
                 continue
             return False
 
         results = resp_data.get("data", {}).get("result", [])
         print(f"Raw temperature series count: {len(results)}")
         if not results:
-            print(f"Warning: Prometheus returned 0 temperature series (attempt {attempt}/{max_attempts}).", file=sys.stderr)
-            if attempt < max_attempts:
-                time.sleep(3 * attempt)
+            print(f"Warning: Prometheus returned 0 temperature series (attempt {idx}/{max_attempts}).", file=sys.stderr)
+            if idx < max_attempts:
+                time.sleep(wait_sec)
                 continue
             print("Error: Prometheus returned 0 temperature series after all retry attempts.", file=sys.stderr)
             return False
 
-        # If we reached here with results, break the retry loop
         break
 
     server_mappings = load_local_mappings()
