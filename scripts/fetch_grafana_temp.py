@@ -15,6 +15,52 @@ import datetime
 import urllib.request
 import urllib.parse
 import http.cookiejar
+import socket
+
+# Resilient DNS resolution fallback (prefer IPv4 to avoid broken IPv6/1.1.1.1 timeouts)
+_orig_getaddrinfo = socket.getaddrinfo
+_HARDCODED_DNS = {
+    "monitoring.sistemparkiran.com": ["35.219.58.34"],
+}
+_FALLBACK_NAMESERVERS = ["8.8.8.8", "8.8.4.4", "9.9.9.9", "1.1.1.1"]
+
+
+def _resilient_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    target_family = socket.AF_INET if family == 0 else family
+    try:
+        return _orig_getaddrinfo(host, port, target_family, type, proto, flags)
+    except (socket.gaierror, OSError) as orig_err:
+        if family == 0 and target_family == socket.AF_INET:
+            try:
+                return _orig_getaddrinfo(host, port, family, type, proto, flags)
+            except (socket.gaierror, OSError):
+                pass
+        if isinstance(host, str):
+            try:
+                import dns.resolver
+                for ns in _FALLBACK_NAMESERVERS:
+                    try:
+                        resolver = dns.resolver.Resolver(configure=False)
+                        resolver.nameservers = [ns]
+                        resolver.timeout = 3.0
+                        resolver.lifetime = 5.0
+                        answers = resolver.resolve(host, "A")
+                        if answers:
+                            return _orig_getaddrinfo(str(answers[0]), port, socket.AF_INET, type, proto, flags)
+                    except Exception:
+                        continue
+            except Exception:
+                pass
+            if host in _HARDCODED_DNS:
+                for fallback_ip in _HARDCODED_DNS[host]:
+                    try:
+                        return _orig_getaddrinfo(fallback_ip, port, socket.AF_INET, type, proto, flags)
+                    except (socket.gaierror, OSError):
+                        continue
+        raise orig_err
+
+
+socket.getaddrinfo = _resilient_getaddrinfo
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(line_buffering=True)

@@ -4,6 +4,13 @@ set -e
 MAIN_REPO="/home/admin-adg/dashboard-server-client"
 TELEMETRY_DIR="/home/admin-adg/dashboard-telemetry-worktree"
 LOG_FILE="/home/admin-adg/telemetry_cron.log"
+LOCK_FILE="/tmp/cron_telemetry.lock"
+
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S WIB')] Another telemetry sync is already running; skipping." >> "$LOG_FILE"
+    exit 0
+fi
 
 echo "==================================================" >> "$LOG_FILE"
 echo "[$(date '+%Y-%m-%d %H:%M:%S WIB')] Running Temperature Telemetry Fetch..." >> "$LOG_FILE"
@@ -43,24 +50,8 @@ else
     git commit --amend -m "chore(telemetry): live temperature cache at $(date '+%Y-%m-%d %H:%M:%S WIB')" >> "$LOG_FILE" 2>&1
 fi
 
-# 4. Force Push the single commit with retry (up to 3 attempts with backoff)
-PUSH_SUCCESS=0
-for attempt in 1 2 3; do
-    echo "[$(date '+%Y-%m-%d %H:%M:%S WIB')] Pushing to telemetry branch (attempt $attempt/3)..." >> "$LOG_FILE"
-    if git push --force origin telemetry >> "$LOG_FILE" 2>&1; then
-        PUSH_SUCCESS=1
-        echo "[$(date '+%Y-%m-%d %H:%M:%S WIB')] Push to telemetry branch succeeded on attempt $attempt." >> "$LOG_FILE"
-        break
-    else
-        echo "[$(date '+%Y-%m-%d %H:%M:%S WIB')] Git push failed on attempt $attempt/3. Retrying in $((attempt * 5))s..." >> "$LOG_FILE"
-        sleep $((attempt * 5))
-    fi
-done
-
-if [ "$PUSH_SUCCESS" -ne 1 ]; then
-    echo "[$(date '+%Y-%m-%d %H:%M:%S WIB')] Error: Git push failed after 3 attempts due to remote GitHub server issue." >> "$LOG_FILE"
-    exit 1
-fi
+# 4. Force Push the single commit with resilient DNS/proxy fallback (up to 5 attempts)
+/usr/bin/python3 "$MAIN_REPO/scripts/resilient_git_push.py" --repo "$TELEMETRY_DIR" --branch telemetry --force --attempts 5 >> "$LOG_FILE" 2>&1
 
 # 5. Once per hour (at minute 00), prune unreachable amended git objects so .git stays < 500 KB
 if [ "$(date '+%M')" = "00" ]; then
