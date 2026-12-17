@@ -515,7 +515,16 @@ def upsert_and_save_dataset(fresh_ticket_items, is_full_replace=False):
     atomic_write_json(JSON_PATH, output_payload)
     print(f"Saved master JSON to {JSON_PATH} ({os.path.getsize(JSON_PATH):,} bytes)")
 
-    critical_tickets = [t for t in pruned_tickets if t.get("priority") in ("P0", "P1")]
+    critical_tickets = [
+        t for t in pruned_tickets
+        if (t.get("priority") or "").upper() == "P0"
+        or "process" in (t.get("status") or "").lower()
+        or "process" in (t.get("status_raw") or "").lower()
+        or (t.get("status") or "").lower() in ("new", "pending")
+        or "new" in (t.get("status_raw") or "").lower()
+        or "pending" in (t.get("status_raw") or "").lower()
+        or "waiting" in (t.get("status_raw") or "").lower()
+    ]
     summary_payload = {
         "meta": output_payload["meta"],
         "stats": output_payload["stats"],

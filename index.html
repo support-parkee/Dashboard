@@ -344,7 +344,7 @@
           <div id="dashSyncNote" class="data-sync-note" style="display: none;"></div>
           
           <!-- Top KPI Deck Row (1 Bulan Terakhir) -->
-          <div class="kpi-deck-row kpi-deck-5col">
+          <div class="kpi-deck-row">
             
             <!-- 1. Total Tiket (1 Bulan) -->
             <button type="button" class="glass-panel kpi-card ticket-kpi-interactive" data-dash-kpi="all" title="Klik untuk membuka Semua Tiket (30 Hari Terakhir) di menu Ticketing">
@@ -373,39 +373,27 @@
               </span>
             </button>
 
-            <!-- 3. Dalam Pengerjaan -->
-            <button type="button" class="glass-panel kpi-card ticket-kpi-interactive" data-dash-kpi="Processing" title="Klik untuk memfilter Tiket Dalam Pengerjaan (30 Hari Terakhir) di menu Ticketing">
+            <!-- 3. Dalam Pengerjaan (Assigned, Planned, Baru & Pending) -->
+            <button type="button" class="glass-panel kpi-card ticket-kpi-interactive" data-dash-kpi="Processing" title="Klik untuk memfilter Tiket Dalam Pengerjaan (Assigned, Planned, Baru &amp; Pending - 30 Hari Terakhir) di menu Ticketing">
               <span class="kpi-header">
                 <span class="kpi-title">Dalam Pengerjaan</span>
                 <span class="kpi-icon" aria-hidden="true">⚙️</span>
               </span>
               <span class="kpi-value-wrap">
                 <span class="kpi-value" id="dashKpiProcessing" style="color: var(--accent-primary);">--</span>
-                <span class="kpi-sub">Assigned / Planned</span>
+                <span class="kpi-sub" id="dashKpiProcessingSub">Assigned, Planned, Baru &amp; Pending</span>
               </span>
             </button>
 
-            <!-- 4. Baru & Pending -->
-            <button type="button" class="glass-panel kpi-card ticket-kpi-interactive" data-dash-kpi="New" title="Klik untuk memfilter Tiket Baru &amp; Pending (30 Hari Terakhir) di menu Ticketing">
+            <!-- 4. Prioritas P0 -->
+            <button type="button" class="glass-panel kpi-card ticket-kpi-interactive" data-dash-kpi="Critical" title="Klik untuk memfilter Tiket Prioritas P0 Kritis (30 Hari Terakhir) di menu Ticketing">
               <span class="kpi-header">
-                <span class="kpi-title">Baru &amp; Pending</span>
-                <span class="kpi-icon" aria-hidden="true">⏳</span>
-              </span>
-              <span class="kpi-value-wrap">
-                <span class="kpi-value" id="dashKpiNewPending" style="color: var(--color-warning);">--</span>
-                <span class="kpi-sub">Membutuhkan Respon</span>
-              </span>
-            </button>
-
-            <!-- 5. Prioritas P0 & P1 -->
-            <button type="button" class="glass-panel kpi-card ticket-kpi-interactive" data-dash-kpi="Critical" title="Klik untuk memfilter Tiket Prioritas P0 &amp; P1 Kritis (30 Hari Terakhir) di menu Ticketing">
-              <span class="kpi-header">
-                <span class="kpi-title">Prioritas P0 &amp; P1</span>
+                <span class="kpi-title">Prioritas P0</span>
                 <span class="kpi-icon" aria-hidden="true">🚨</span>
               </span>
               <span class="kpi-value-wrap">
                 <span class="kpi-value" id="dashKpiHighPrio" style="color: var(--color-danger);">--</span>
-                <span class="kpi-sub">Critical &amp; High Priority</span>
+                <span class="kpi-sub">Critical Priority</span>
               </span>
             </button>
 
@@ -452,7 +440,7 @@
                     </span>
                     <span class="chart-subtitle">Tingkat urgensi kendala: P0 s/d P4</span>
                   </div>
-                  <span class="badge-pill badge-pill-danger" id="dashHighPrioBadge">-- P0/P1 Kritis</span>
+                  <span class="badge-pill badge-pill-danger" id="dashHighPrioBadge">-- P0 Kritis</span>
                 </div>
                 <div class="chart-body" style="height: 290px; position: relative;">
                   <figure class="chart-figure">
@@ -572,14 +560,14 @@
 
           </div>
 
-          <!-- Actionable Section: Critical & High Priority Issues Table (1 Bulan) -->
+          <!-- Actionable Section: Critical P0 & Active Issues Table (1 Bulan) -->
           <div class="glass-panel table-card" style="margin-top: 1.25rem;">
             <div class="table-toolbar">
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 1.05rem; font-weight: 700; color: var(--text-main); display: flex; align-items: center; gap: 6px;">
                   <span aria-hidden="true">🚨</span> Tiket Kritis & Membutuhkan Tindakan (1 Bulan Terakhir)
                 </span>
-                <span class="badge-pill badge-pill-danger" id="dashCriticalCountBadge">-- Tiket Kritis</span>
+                <span class="badge-pill badge-pill-danger" id="dashCriticalCountBadge">-- Tiket P0 Kritis</span>
               </div>
               <div style="display: flex; align-items: center; gap: 8px;">
                 <button type="button" class="btn btn-outline" id="dashGoToTicketingBtn" style="font-size: 0.76rem; padding: 5px 12px; display: inline-flex; align-items: center; gap: 6px;">
@@ -593,7 +581,7 @@
 
             <div class="table-responsive" style="margin-top: 0.5rem;">
               <table class="fleet-table">
-                <caption class="sr-only">Daftar Tiket Kritis dan Prioritas Tinggi 1 Bulan Terakhir</caption>
+                <caption class="sr-only">Daftar Tiket Kritis P0 dan Dalam Pengerjaan 1 Bulan Terakhir</caption>
                 <thead>
                   <tr>
                     <th scope="col" style="width: 45px; text-align: center;">No</th>
@@ -1453,7 +1441,7 @@
         <!-- =============================================================== -->
         <section id="view-ticketing" class="view-section">
           <!-- KPI Deck Row -->
-          <div class="kpi-deck-row kpi-deck-5col">
+          <div class="kpi-deck-row">
             <!-- Total Tickets 3 Bulan -->
             <button type="button" class="glass-panel kpi-card ticket-kpi-interactive kpi-active-filter" id="cardKpiTotal" data-ticket-kpi="all" aria-pressed="true" title="Klik untuk menampilkan Semua Tiket">
               <span class="kpi-header">
@@ -1478,39 +1466,27 @@
               </span>
             </button>
 
-            <!-- Dalam Pengerjaan (Processing) -->
-            <button type="button" class="glass-panel kpi-card kpi-primary ticket-kpi-interactive" id="cardKpiProcessing" data-ticket-kpi="Processing" aria-pressed="false" title="Klik untuk memfilter Dalam Pengerjaan (Processing)">
+            <!-- Dalam Pengerjaan (Assigned, Planned, Baru & Pending) -->
+            <button type="button" class="glass-panel kpi-card kpi-primary ticket-kpi-interactive" id="cardKpiProcessing" data-ticket-kpi="Processing" aria-pressed="false" title="Klik untuk memfilter Dalam Pengerjaan (Assigned, Planned, Baru &amp; Pending)">
               <span class="kpi-header">
                 <span class="kpi-title">Dalam Pengerjaan</span>
                 <span class="kpi-icon" aria-hidden="true">⚙️</span>
               </span>
               <span class="kpi-value-wrap">
                 <span class="kpi-value" id="ticketKpiProcessing" style="color: var(--accent-primary);">--</span>
-                <span class="kpi-sub" id="ticketKpiProcessingSub">Assigned / Planned</span>
+                <span class="kpi-sub" id="ticketKpiProcessingSub">Assigned, Planned, Baru &amp; Pending</span>
               </span>
             </button>
 
-            <!-- Tiket Baru & Menunggu -->
-            <button type="button" class="glass-panel kpi-card kpi-warning ticket-kpi-interactive" id="cardKpiNewPending" data-ticket-kpi="New" aria-pressed="false" title="Klik untuk memfilter Tiket Baru &amp; Pending">
+            <!-- Prioritas Kritis (P0) -->
+            <button type="button" class="glass-panel kpi-card kpi-danger ticket-kpi-interactive" id="cardKpiHighPrio" data-ticket-kpi="Critical" aria-pressed="false" title="Klik untuk memfilter Prioritas P0 Kritis">
               <span class="kpi-header">
-                <span class="kpi-title">Baru &amp; Pending</span>
-                <span class="kpi-icon" aria-hidden="true">⏳</span>
-              </span>
-              <span class="kpi-value-wrap">
-                <span class="kpi-value" id="ticketKpiNewPending" style="color: var(--color-warning);">--</span>
-                <span class="kpi-sub" id="ticketKpiNewPendingSub">Membutuhkan Respon</span>
-              </span>
-            </button>
-
-            <!-- Prioritas Tinggi / Kritis (P0 & P1) -->
-            <button type="button" class="glass-panel kpi-card kpi-danger ticket-kpi-interactive" id="cardKpiHighPrio" data-ticket-kpi="Critical" aria-pressed="false" title="Klik untuk memfilter Prioritas P0/P1 Kritis">
-              <span class="kpi-header">
-                <span class="kpi-title">Prioritas P0 &amp; P1</span>
+                <span class="kpi-title">Prioritas P0</span>
                 <span class="kpi-icon" aria-hidden="true">🚨</span>
               </span>
               <span class="kpi-value-wrap">
                 <span class="kpi-value" id="ticketKpiHighPrio" style="color: var(--color-danger);">--</span>
-                <span class="kpi-sub" id="ticketKpiHighPrioSub">Critical &amp; High Priority</span>
+                <span class="kpi-sub" id="ticketKpiHighPrioSub">Critical Priority</span>
               </span>
             </button>
           </div>
@@ -1564,7 +1540,7 @@
                     <button type="button" class="filter-pill filter-pill-warning" data-ticket-filter="New">⚡ Baru / Pending</button>
                     <button type="button" class="filter-pill filter-pill-slate" data-ticket-filter="Closed">🔒 Closed</button>
                     <button type="button" class="filter-pill filter-pill-success" data-ticket-filter="Solved">✔️ Solved</button>
-                    <button type="button" class="filter-pill hazard" data-ticket-filter="Critical">🚨 P0/P1 Kritis</button>
+                    <button type="button" class="filter-pill hazard" data-ticket-filter="Critical">🚨 Prioritas P0</button>
                   </div>
                 </div>
 
@@ -1582,7 +1558,7 @@
                     <option value="all">Semua Status</option>
                     <option value="Processing (planned)">📅 Processing (planned)</option>
                     <option value="Processing (assigned)">⚙️ Processing (assigned)</option>
-                    <option value="Processing">⚙️ Semua Processing</option>
+                    <option value="Processing">⚙️ Dalam Pengerjaan (Semua)</option>
                     <option value="New">⚡ Baru / New</option>
                     <option value="Pending">⏳ Pending</option>
                     <option value="Solved">✔️ Solved</option>

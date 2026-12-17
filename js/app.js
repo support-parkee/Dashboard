@@ -31,9 +31,9 @@ const App = {
   loadingTargets: {
     summary: ['storageKpiTotalDrives', 'storageKpiNvmeRatio', 'storageKpiFullCount', 'storageKpiLowHealthCount'],
     tickets: [
-      'dashKpiTotal', 'dashKpiResolved', 'dashKpiResolvedPct', 'dashKpiProcessing', 'dashKpiNewPending', 'dashKpiHighPrio',
+      'dashKpiTotal', 'dashKpiResolved', 'dashKpiResolvedPct', 'dashKpiProcessing', 'dashKpiHighPrio',
       'dashStatusSolveRate', 'dashHighPrioBadge', 'dashAvgDailyBadge',
-      'ticketKpiTotal', 'ticketKpiResolved', 'ticketKpiProcessing', 'ticketKpiNewPending', 'ticketKpiHighPrio'
+      'ticketKpiTotal', 'ticketKpiResolved', 'ticketKpiProcessing', 'ticketKpiHighPrio'
     ],
     temperature: ['tempTotalMonitored', 'tempCountOverheat', 'tempCountWarm', 'tempCountNormal', 'tempAvgCelsius'],
     backup: ['backupKpiTotal', 'backupKpiStreaming', 'backupKpiAutoPromote', 'backupKpiP2P']
@@ -2836,31 +2836,34 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
     let closed = 0;
     let solved = 0;
     let processing = 0;
+    let processingAssigned = 0;
+    let processingPlanned = 0;
     let newCount = 0;
     let pending = 0;
     let p0 = 0;
-    let p1 = 0;
 
     if (s1m && s1m.total !== undefined) {
       total = s1m.total || 0;
       closed = s1m.closed || 0;
       solved = s1m.solved || 0;
       processing = s1m.processing || 0;
+      processingAssigned = s1m.processing_assigned || 0;
+      processingPlanned = s1m.processing_planned || 0;
       newCount = s1m.new || 0;
       pending = s1m.pending || 0;
       const p = s1m.priority || {};
       p0 = p.P0 || 0;
-      p1 = p.P1 || 0;
     } else if (!this._fullTicketsLoaded && s.total) {
       total = Math.round(s.total / 3);
       closed = Math.round((s.closed || 0) / 3);
       solved = Math.round((s.solved || 0) / 3);
       processing = s.processing || 0;
+      processingAssigned = s.processing_assigned || 0;
+      processingPlanned = s.processing_planned || 0;
       newCount = s.new || 0;
       pending = s.pending || 0;
       const p = s.priority || {};
       p0 = Math.round((p.P0 || 0) / 3);
-      p1 = Math.round((p.P1 || 0) / 3);
     } else {
       if (total === 0) return;
       t1m.forEach(t => {
@@ -2868,20 +2871,21 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
         const raw = (t.status_raw || '').toLowerCase();
         if (st === 'closed' || raw.includes('closed')) closed++;
         else if (st === 'solved' || raw.includes('solved')) solved++;
-        else if (st.includes('process') || raw.includes('process')) processing++;
-        else if (st === 'new' || raw.includes('new')) newCount++;
-        else if (st === 'pending' || raw.includes('pending')) pending++;
+        else if (st.includes('process') || raw.includes('process')) {
+          processing++;
+          if (raw.includes('planned') || st.includes('planned')) processingPlanned++;
+          else processingAssigned++;
+        } else if (st === 'new' || raw.includes('new')) newCount++;
+        else if (st === 'pending' || raw.includes('pending') || raw.includes('waiting')) pending++;
 
         const p = (t.priority || '').toUpperCase();
         if (p === 'P0') p0++;
-        else if (p === 'P1') p1++;
       });
     }
 
     const resolved = closed + solved;
     const resolvedPct = total > 0 ? ((resolved / total) * 100).toFixed(1) : '0';
-    const newPending = newCount + pending;
-    const highPrio = p0 + p1;
+    const inProgress = processing + newCount + pending;
 
     // Sidebar badge
     const badgeDash = document.getElementById('badgeDashboardTickets');
@@ -2903,27 +2907,28 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       resolvedSubEl.textContent = `Selesai (${closed.toLocaleString()} Closed, ${solved.toLocaleString()} Solved)`;
     }
 
-    // 3. Dalam Pengerjaan
+    // 3. Dalam Pengerjaan (Assigned, Planned, Baru & Pending)
     const procEl = document.getElementById('dashKpiProcessing');
-    if (procEl) procEl.textContent = processing.toLocaleString();
+    if (procEl) procEl.textContent = inProgress.toLocaleString();
 
-    // 4. Baru & Pending
-    const newPendEl = document.getElementById('dashKpiNewPending');
-    if (newPendEl) newPendEl.textContent = newPending.toLocaleString();
+    const procSubEl = document.getElementById('dashKpiProcessingSub');
+    if (procSubEl) {
+      procSubEl.textContent = `${processingAssigned.toLocaleString()} Assigned, ${processingPlanned.toLocaleString()} Planned, ${newCount.toLocaleString()} Baru, ${pending.toLocaleString()} Pending`;
+    }
 
-    // 5. Prioritas P0 & P1
+    // 4. Prioritas P0
     const highPrioEl = document.getElementById('dashKpiHighPrio');
-    if (highPrioEl) highPrioEl.textContent = highPrio.toLocaleString();
+    if (highPrioEl) highPrioEl.textContent = p0.toLocaleString();
 
     // Header badges
     const statusRateBadge = document.getElementById('dashStatusSolveRate');
     if (statusRateBadge) statusRateBadge.textContent = `${resolvedPct}% Selesai`;
 
     const highPrioBadge = document.getElementById('dashHighPrioBadge');
-    if (highPrioBadge) highPrioBadge.textContent = `${highPrio} P0/P1 Kritis`;
+    if (highPrioBadge) highPrioBadge.textContent = `${p0.toLocaleString()} P0 Kritis`;
 
     const critBadge = document.getElementById('dashCriticalCountBadge');
-    if (critBadge) critBadge.textContent = `${highPrio} Tiket Kritis`;
+    if (critBadge) critBadge.textContent = `${p0.toLocaleString()} Tiket P0 Kritis`;
 
     // Average daily tickets badge
     const avgDailyBadge = document.getElementById('dashAvgDailyBadge');
@@ -3550,13 +3555,13 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       return;
     }
 
-    // Filter tickets that are P0 or P1, or active (Processing/New)
+    // Filter tickets that are P0, or active Dalam Pengerjaan (Processing / New / Pending)
     const priorityWeight = { P0: 5, P1: 4, P2: 3, P3: 2, P4: 1 };
     const criticalList = t1m.filter(t => {
       const p = (t.priority || '').toUpperCase();
       const st = (t.status || '').toLowerCase();
       const raw = (t.status_raw || '').toLowerCase();
-      return p === 'P0' || p === 'P1' || st.includes('process') || raw.includes('process') || st === 'new';
+      return p === 'P0' || st.includes('process') || raw.includes('process') || st === 'new' || raw.includes('new') || st === 'pending' || raw.includes('pending') || raw.includes('waiting');
     }).sort((a, b) => {
       const wa = priorityWeight[(a.priority || '').toUpperCase()] || 0;
       const wb = priorityWeight[(b.priority || '').toUpperCase()] || 0;
@@ -3569,7 +3574,7 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       this.setHtml(tbody, `
         <tr>
           <td colspan="10" style="text-align: center; padding: 2rem; color: var(--color-success); font-weight: 600;">
-            ✅ Tidak ada tiket kendala kritis P0/P1 yang aktif dalam 30 hari terakhir. Semua terkendali!
+            ✅ Tidak ada tiket kendala kritis P0 yang aktif dalam 30 hari terakhir. Semua terkendali!
           </td>
         </tr>
       `);
@@ -3899,7 +3904,7 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
     const total = scopeTickets.length;
     const allTotal = (this.ticketingData && this.ticketingData.tickets) ? this.ticketingData.tickets.length : (m.total || 9039);
 
-    // 3. Compute Metrics for all 5 KPI cards within filtered scope
+    // 3. Compute Metrics for all 4 KPI cards within filtered scope
     let closed = 0;
     let solved = 0;
     let processingAssigned = 0;
@@ -3908,7 +3913,6 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
     let newCount = 0;
     let pendingCount = 0;
     let p0Count = 0;
-    let p1Count = 0;
 
     scopeTickets.forEach(t => {
       const st = (t.status || '').toLowerCase();
@@ -3938,14 +3942,11 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       }
 
       // Priority
-      if (t.priority === 'P0') p0Count++;
-      else if (t.priority === 'P1') p1Count++;
+      if ((t.priority || '').toUpperCase() === 'P0') p0Count++;
     });
 
     const resolved = closed + solved;
-    const processing = processingAssigned + processingPlanned + processingGeneral;
-    const newPending = newCount + pendingCount;
-    const highPrio = p0Count + p1Count;
+    const inProgress = processingAssigned + processingPlanned + processingGeneral + newCount + pendingCount;
 
     // 4. Determine Dynamic Filter Title & Subtitle for Card 1
     let filterLabel = '';
@@ -3960,7 +3961,7 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       else if (fLower === 'solved') filterLabel = 'Solved';
       else if (fLower === 'closed') filterLabel = 'Closed';
       else if (fLower === 'resolved' || fLower === 'selesai') filterLabel = 'Selesai (Closed + Solved)';
-      else if (fLower === 'critical') filterLabel = 'P0/P1 Kritis';
+      else if (fLower === 'critical') filterLabel = 'Prioritas P0';
       else filterLabel = stFilter;
     }
 
@@ -4027,43 +4028,22 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       }
     }
 
-    // Card 3: Dalam Pengerjaan
+    // Card 3: Dalam Pengerjaan (Assigned, Planned, Baru & Pending)
     const procEl = document.getElementById('ticketKpiProcessing');
-    if (procEl) procEl.textContent = processing.toLocaleString();
+    if (procEl) procEl.textContent = inProgress.toLocaleString();
 
     const procSubEl = document.getElementById('ticketKpiProcessingSub');
     if (procSubEl) {
-      if (processing > 0) {
-        procSubEl.textContent = `${processingAssigned.toLocaleString()} Assigned, ${processingPlanned.toLocaleString()} Planned`;
-      } else {
-        procSubEl.textContent = '0 Assigned, 0 Planned';
-      }
+      procSubEl.textContent = `${processingAssigned.toLocaleString()} Assigned, ${processingPlanned.toLocaleString()} Planned, ${newCount.toLocaleString()} Baru, ${pendingCount.toLocaleString()} Pending`;
     }
 
-    // Card 4: Baru & Pending
-    const newPendEl = document.getElementById('ticketKpiNewPending');
-    if (newPendEl) newPendEl.textContent = newPending.toLocaleString();
-
-    const newPendSubEl = document.getElementById('ticketKpiNewPendingSub');
-    if (newPendSubEl) {
-      if (newPending > 0) {
-        newPendSubEl.textContent = `${newCount.toLocaleString()} Baru, ${pendingCount.toLocaleString()} Pending`;
-      } else {
-        newPendSubEl.textContent = '0 Baru, 0 Pending';
-      }
-    }
-
-    // Card 5: Prioritas P0 & P1
+    // Card 4: Prioritas P0
     const highPrioEl = document.getElementById('ticketKpiHighPrio');
-    if (highPrioEl) highPrioEl.textContent = highPrio.toLocaleString();
+    if (highPrioEl) highPrioEl.textContent = p0Count.toLocaleString();
 
     const highPrioSubEl = document.getElementById('ticketKpiHighPrioSub');
     if (highPrioSubEl) {
-      if (highPrio > 0) {
-        highPrioSubEl.textContent = `${p0Count.toLocaleString()} P0 Kritis, ${p1Count.toLocaleString()} P1 Tinggi`;
-      } else {
-        highPrioSubEl.textContent = '0 P0 Kritis, 0 P1 Tinggi';
-      }
+      highPrioSubEl.textContent = `${p0Count.toLocaleString()} P0 Kritis`;
     }
 
     // Top Bar Title update (only when in ticketing view)
@@ -4126,9 +4106,8 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       const kpi = card.dataset.ticketKpi;
       const isActive =
         (kpi === filterVal) ||
-        (kpi === 'Processing' && filterVal.toLowerCase().includes('process')) ||
-        (kpi === 'Resolved' && (filterVal === 'Closed' || filterVal === 'Solved' || filterVal === 'Resolved')) ||
-        (kpi === 'New' && (filterVal === 'New' || filterVal === 'Pending'));
+        (kpi === 'Processing' && (filterVal.toLowerCase().includes('process') || filterVal === 'New' || filterVal === 'Pending')) ||
+        (kpi === 'Resolved' && (filterVal === 'Closed' || filterVal === 'Solved' || filterVal === 'Resolved'));
       card.classList.toggle('kpi-active-filter', isActive);
       card.setAttribute('aria-pressed', String(isActive));
     });
@@ -4268,12 +4247,18 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       } else if (f.includes('assigned')) {
         list = list.filter(t => (t.status_raw || '').toLowerCase().includes('assigned') || ((t.status || '').toLowerCase() === 'processing' && !(t.status_raw || '').toLowerCase().includes('planned')));
       } else if (f === 'processing') {
-        // Matches all processing (both assigned & planned)
-        list = list.filter(t => (t.status || '').toLowerCase().includes('process') || (t.status_raw || '').toLowerCase().includes('process'));
+        // Matches Dalam Pengerjaan: Processing (assigned & planned) + Baru (New) + Pending
+        list = list.filter(t => {
+          const st = (t.status || '').toLowerCase();
+          const raw = (t.status_raw || '').toLowerCase();
+          return st.includes('process') || raw.includes('process') ||
+            st === 'new' || raw.includes('new') ||
+            st === 'pending' || raw.includes('pending') || raw.includes('waiting');
+        });
       } else if (f === 'new') {
-        list = list.filter(t => (t.status || '').toLowerCase() === 'new' || (t.status || '').toLowerCase() === 'pending' || (t.status_raw || '').toLowerCase().includes('new') || (t.status_raw || '').toLowerCase().includes('pending'));
+        list = list.filter(t => (t.status || '').toLowerCase() === 'new' || (t.status || '').toLowerCase() === 'pending' || (t.status_raw || '').toLowerCase().includes('new') || (t.status_raw || '').toLowerCase().includes('pending') || (t.status_raw || '').toLowerCase().includes('waiting'));
       } else if (f === 'pending') {
-        list = list.filter(t => (t.status || '').toLowerCase() === 'pending' || (t.status_raw || '').toLowerCase().includes('pending'));
+        list = list.filter(t => (t.status || '').toLowerCase() === 'pending' || (t.status_raw || '').toLowerCase().includes('pending') || (t.status_raw || '').toLowerCase().includes('waiting'));
       } else if (f === 'solved') {
         list = list.filter(t => (t.status || '').toLowerCase() === 'solved' || (t.status_raw || '').toLowerCase().includes('solved'));
       } else if (f === 'closed') {
@@ -4281,7 +4266,7 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       } else if (f === 'resolved' || f === 'selesai') {
         list = list.filter(t => (t.status || '').toLowerCase() === 'closed' || (t.status || '').toLowerCase() === 'solved' || (t.status_raw || '').toLowerCase().includes('closed') || (t.status_raw || '').toLowerCase().includes('solved'));
       } else if (f === 'critical') {
-        list = list.filter(t => t.priority === 'P0' || t.priority === 'P1');
+        list = list.filter(t => (t.priority || '').toUpperCase() === 'P0');
       }
     }
 
@@ -5515,13 +5500,6 @@ GLPI: https://parkee-ticket.nusa.technology/front/ticket.form.php?id=${t.id}`;
     if (cardKpiProcessing) {
       cardKpiProcessing.addEventListener('click', () => {
         this.setTicketStatusFilter('Processing', true);
-      });
-    }
-
-    const cardKpiNewPending = document.getElementById('cardKpiNewPending');
-    if (cardKpiNewPending) {
-      cardKpiNewPending.addEventListener('click', () => {
-        this.setTicketStatusFilter('New', true);
       });
     }
 
