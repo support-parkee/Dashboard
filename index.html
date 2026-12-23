@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="id" data-theme="light" data-density="comfortable">
 <head>
   <meta charset="UTF-8">
@@ -25,13 +25,13 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" crossorigin="anonymous" referrerpolicy="no-referrer">
 
   <!-- Design System Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=2.14.0">
+  <link rel="stylesheet" href="css/styles.css?v=2.14.1">
 
   <!-- Chart.js & PapaParse (SRI-verified) + Deferred Local Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js" integrity="sha384-e6cc9LaIG7xZ3XD5B+jtr1NhTWPQGQdRCh6xiZ+ZFUtWCpg4ycv3Sh+SkZoopvUY" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js" integrity="sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
   <script src="js/summary-data.js?v=2.14.0" defer></script>
-  <script src="js/app.js?v=2.14.0" defer></script>
+  <script src="js/app.js?v=2.14.1" defer></script>
 </head>
 <body>
   <a href="#mainContent" class="skip-link">Lewati ke konten utama</a>
@@ -284,31 +284,16 @@
       
       <!-- Top Bar Header -->
       <header class="app-topbar top-bar">
-        <div class="top-bar-left">
-          <button type="button" id="sidebarToggleBtn" class="sidebar-toggle-btn" title="Sembunyikan / Tampilkan Sidebar (Ctrl+B)" aria-label="Toggle Menu Sidebar" aria-expanded="true">
+        <div class="top-bar-controls">
+          <button type="button" id="sidebarToggleBtn" class="sidebar-toggle-btn" title="Sembunyikan / Tampilkan Sidebar (Ctrl+B)" aria-controls="appSidebar" aria-label="Menu navigasi" aria-expanded="true">
             <svg class="sidebar-toggle-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
               <line x1="9" y1="3" x2="9" y2="21"></line>
               <line x1="14" y1="9" x2="18" y2="9"></line>
               <line x1="14" y1="15" x2="18" y2="15"></line>
             </svg>
+            <span class="menu-label">Menu</span>
           </button>
-          
-          <div class="top-bar-title-wrap">
-            <h1 class="top-bar-title" id="topBarTitle">Dashboard (1 Bulan Terakhir)</h1>
-            <div class="breadcrumbs">
-              <span>Support Apps</span>
-              <span class="crumb-separator">/</span>
-              <span class="crumb-current" id="crumbCurrent">GLPI Assistance Tickets</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="top-bar-right">
-          <div class="live-status-badge">
-            <div class="live-dot"></div>
-            <span id="lastSyncStatusLabel">Update: Terjadwal 05:00 WIB</span>
-          </div>
 
           <!-- Theme Toggle Button (System / Light / Dark cycle) -->
           <button type="button" id="themeToggleBtn" class="icon-btn" title="Ganti Tema (Otomatis / Terang / Gelap)" aria-label="Ganti Tema Tampilan">
@@ -329,6 +314,19 @@
               <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
             </svg>
           </button>
+        </div>
+
+        <div class="top-bar-title-wrap">
+          <h1 class="top-bar-title" id="topBarTitle">Dashboard (1 Bulan Terakhir)</h1>
+          <div class="breadcrumbs">
+            <span>Support Apps</span>
+            <span class="crumb-separator">/</span>
+            <span class="crumb-current" id="crumbCurrent">GLPI Assistance Tickets</span>
+          </div>
+        </div>
+        <div class="live-status-badge">
+          <div class="live-dot"></div>
+          <span id="lastSyncStatusLabel">Update: Terjadwal 05:00 WIB</span>
         </div>
       </header>
 
@@ -365,7 +363,7 @@
                 <span class="kpi-icon" aria-hidden="true">✅</span>
               </span>
               <span class="kpi-value-wrap">
-                <span style="display: flex; align-items: baseline; gap: 8px;">
+                <span class="kpi-value-pair">
                   <span class="kpi-value" id="dashKpiResolved" style="color: var(--color-success);">--</span>
                   <span id="dashKpiResolvedPct" style="font-size: 0.95rem; font-weight: 700; color: var(--color-success);">--%</span>
                 </span>
@@ -579,9 +577,9 @@
               </div>
             </div>
 
-            <div class="table-responsive" style="margin-top: 0.5rem;">
+            <div tabindex="0" role="region" aria-labelledby="dashboardTableCaption" class="table-responsive" style="margin-top: 0.5rem;">
               <table class="fleet-table">
-                <caption class="sr-only">Daftar Tiket Kritis P0 dan Dalam Pengerjaan 1 Bulan Terakhir</caption>
+                <caption id="dashboardTableCaption" class="sr-only">Daftar Tiket Kritis P0 dan Dalam Pengerjaan 1 Bulan Terakhir</caption>
                 <thead>
                   <tr>
                     <th scope="col" style="width: 45px; text-align: center;">No</th>
@@ -635,7 +633,8 @@
             </div>
 
             <!-- Location Filters: Tier Pills + Advanced Specific Filters -->
-            <div style="display: flex; flex-direction: column; gap: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+            <details class="table-filters" open>
+              <summary>Filter lokasi<span class="filters-active">Aktif</span></summary>
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Filter Tier:</span>
                 <div class="filter-pills-group">
@@ -681,12 +680,12 @@
 
                 <button type="button" class="btn-reset-filters" id="locResetFiltersBtn">↺ Reset Filter</button>
               </div>
-            </div>
+            </details>
 
             <!-- 10-Column Locations Table -->
-            <div class="table-responsive" style="margin-top: 0.65rem;">
+            <div tabindex="0" role="region" aria-labelledby="locationsTableCaption" class="table-responsive" style="margin-top: 0.65rem;">
               <table class="fleet-table">
-                <caption class="sr-only">Tabel Informasi Lokasi dan Versi Perangkat Lunak PARKEE</caption>
+                <caption id="locationsTableCaption" class="sr-only">Tabel Informasi Lokasi dan Versi Perangkat Lunak PARKEE</caption>
                 <thead>
                   <tr>
                     <th scope="col" class="sortable" aria-sort="none" data-loc-sort="loc"><button type="button" class="th-sort-btn"><span class="th-label">Nama Lokasi</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
@@ -750,7 +749,8 @@
             </div>
 
             <!-- Server Condition & Tier Filters + Specific Hardware Filters -->
-            <div style="display: flex; flex-direction: column; gap: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+            <details class="table-filters" open>
+              <summary>Filter server<span class="filters-active">Aktif</span></summary>
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Status Server:</span>
                 <div class="filter-pills-group">
@@ -760,7 +760,7 @@
                   <button type="button" class="filter-pill hazard" data-server-filter="full_storage">🚨 Storage Kritis (≥85%)</button>
                 </div>
 
-                <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-left: 12px;">Tier:</span>
+                <span class="server-tier-label">Tier:</span>
                 <div class="filter-pills-group">
                   <button type="button" class="filter-pill active" data-server-tier="all">Semua Tier</button>
                   <button type="button" class="filter-pill" data-server-tier="diamond">Diamond</button>
@@ -882,12 +882,12 @@
 
                 <button type="button" class="btn-reset-filters" id="serverResetFiltersBtn">↺ Reset Filter</button>
               </div>
-            </div>
+            </details>
 
             <!-- Detailed Server Table -->
-            <div class="table-responsive" style="margin-top: 0.65rem;">
+            <div tabindex="0" role="region" aria-labelledby="serversTableCaption" class="table-responsive" style="margin-top: 0.65rem;">
               <table class="fleet-table">
-                <caption class="sr-only">Tabel Spesifikasi Perangkat Keras Server PARKEE</caption>
+                <caption id="serversTableCaption" class="sr-only">Tabel Spesifikasi Perangkat Keras Server PARKEE</caption>
                 <thead>
                   <tr>
                     <th scope="col" class="sortable" aria-sort="none" data-srv-sort="loc"><button type="button" class="th-sort-btn"><span class="th-label">Lokasi</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
@@ -954,7 +954,8 @@
             </div>
 
             <!-- Client Status & Hardware Filter Pills + Dropdown Bar -->
-            <div style="display: flex; flex-direction: column; gap: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+            <details class="table-filters" open>
+              <summary>Filter klien<span class="filters-active">Aktif</span></summary>
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Filter Cepat:</span>
                 <div class="filter-pills-group">
@@ -1017,12 +1018,12 @@
 
                 <button type="button" class="btn-reset-filters" id="allClientsResetFiltersBtn">↺ Reset Filter</button>
               </div>
-            </div>
+            </details>
 
             <!-- Full-width Responsive Client Table -->
-            <div class="table-responsive">
+            <div tabindex="0" role="region" aria-labelledby="clientsTableCaption" class="table-responsive">
               <table class="fleet-table" id="allClientsTable">
-                <caption class="sr-only">Tabel Spesifikasi Perangkat Klien dan Reader Lapangan PARKEE</caption>
+                <caption id="clientsTableCaption" class="sr-only">Tabel Spesifikasi Perangkat Klien dan Reader Lapangan PARKEE</caption>
                 <thead>
                   <tr>
                     <th scope="col" class="sortable" aria-sort="none" data-cl-sort="loc"><button type="button" class="th-sort-btn"><span class="th-label">Lokasi</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
@@ -1174,7 +1175,8 @@
             </div>
 
             <!-- Storage Quick Filter Pills + Advanced Specific Filters -->
-            <div style="display: flex; flex-direction: column; gap: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+            <details class="table-filters" open>
+              <summary>Filter storage<span class="filters-active">Aktif</span></summary>
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Filter Storage:</span>
                 <div class="filter-pills-group">
@@ -1260,12 +1262,12 @@
 
                 <button type="button" class="btn-reset-filters" id="storageResetFiltersBtn">↺ Reset Filter</button>
               </div>
-            </div>
+            </details>
 
             <!-- Server Storage Audit Table -->
-            <div class="table-responsive" style="margin-top: 0.65rem;">
+            <div tabindex="0" role="region" aria-labelledby="storageTableCaption" class="table-responsive" style="margin-top: 0.65rem;">
               <table class="fleet-table">
-                <caption class="sr-only">Tabel Audit Storage dan Health SSD Server PARKEE</caption>
+                <caption id="storageTableCaption" class="sr-only">Tabel Audit Storage dan Health SSD Server PARKEE</caption>
                 <thead>
                   <tr>
                     <th scope="col" class="sortable" aria-sort="none" data-st-sort="loc"><button type="button" class="th-sort-btn"><span class="th-label">Lokasi</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
@@ -1387,7 +1389,7 @@
               </div>
 
               <div class="toolbar-actions">
-                <div style="font-size: 0.72rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
+                <div class="source-meta">
                   <span>Sumber: <strong>Grafana Prometheus</strong></span>
                   <span id="tempLastSyncLabel" class="version-code-tag">Memuat...</span>
                 </div>
@@ -1401,9 +1403,9 @@
             </div>
 
             <!-- Table Container -->
-            <div class="table-responsive table-container" style="margin-top: 0.65rem;">
+            <div tabindex="0" role="region" aria-labelledby="temperatureTableCaption" class="table-responsive table-container" style="margin-top: 0.65rem;">
               <table class="fleet-table" id="tempTable">
-                <caption class="sr-only">Tabel Pemantauan Suhu Server Real-time dari Prometheus</caption>
+                <caption id="temperatureTableCaption" class="sr-only">Tabel Pemantauan Suhu Server Real-time dari Prometheus</caption>
                 <thead>
                   <tr>
                     <th scope="col" style="width: 45px; text-align: center;">No</th>
@@ -1494,8 +1496,8 @@
           <!-- Main Ticketing Table Card -->
           <div class="glass-panel table-card" style="margin-top: 1.25rem;">
             <!-- Top Controls Row (Search & Actions) -->
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.85rem;">
-              <div class="search-input-wrap" style="flex: 1; max-width: 440px; min-width: 240px;">
+            <div class="table-toolbar">
+              <div class="search-input-wrap">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <circle cx="11" cy="11" r="8"></circle>
                   <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
@@ -1504,14 +1506,14 @@
               </div>
 
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <div style="font-size: 0.72rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
+                <div class="source-meta">
                   <span>Portal: <strong>parkee-ticket.nusa.technology</strong></span>
                   <span id="ticketLastSyncLabel" class="version-code-tag">Memuat...</span>
                 </div>
 
                 <div style="display: flex; align-items: center; gap: 6px;">
                   <label for="ticketPageSizeSelect" style="font-size: 0.75rem; color: var(--text-secondary); font-weight: 600;">Tampilkan:</label>
-                  <select id="ticketPageSizeSelect" class="filter-select" style="max-width: 120px; font-size: 0.75rem;">
+                  <select id="ticketPageSizeSelect" class="toolbar-page-select">
                     <option value="25" selected>25 Baris</option>
                     <option value="50">50 Baris</option>
                     <option value="100">100 Baris</option>
@@ -1529,7 +1531,8 @@
             </div>
 
             <!-- Filter Controls Row (Status Pills & Dropdowns) -->
-            <div style="display: flex; flex-direction: column; gap: 0.65rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+            <details class="table-filters" open>
+              <summary>Filter tiket & tanggal<span class="filters-active">Aktif</span></summary>
               <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                   <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px;">Status:</span>
@@ -1550,11 +1553,11 @@
               </div>
 
               <!-- Specific Dropdown Filters Bar (Status, Kategori & Prioritas) -->
-              <div class="filter-bar-grid" style="margin-top: 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div class="filter-bar-grid">
                 <!-- Filter Status Dropdown -->
                 <div class="filter-group-item">
                   <label for="ticketStatusFilter" class="filter-group-label">Status:</label>
-                  <select id="ticketStatusFilter" class="filter-select" style="max-width: 215px;">
+                  <select id="ticketStatusFilter" class="filter-select" style="--select-width: 215px;">
                     <option value="all">Semua Status</option>
                     <option value="Processing (planned)">📅 Processing (planned)</option>
                     <option value="Processing (assigned)">⚙️ Processing (assigned)</option>
@@ -1570,7 +1573,7 @@
                 <!-- Filter Produk -->
                 <div class="filter-group-item">
                   <label for="ticketProductFilter" class="filter-group-label">Produk:</label>
-                  <select id="ticketProductFilter" class="filter-select" style="max-width: 195px;">
+                  <select id="ticketProductFilter" class="filter-select" style="--select-width: 195px;">
                     <option value="all">Semua Produk</option>
                   </select>
                 </div>
@@ -1578,7 +1581,7 @@
                 <!-- Filter Kategori Issue (Cascading / Dependent: Pilih Produk Dahulu) -->
                 <div class="filter-group-item">
                   <label for="ticketCategoryFilter" class="filter-group-label">Kategori Issue:</label>
-                  <select id="ticketCategoryFilter" class="filter-select" style="max-width: 235px;" disabled title="Pilih Produk terlebih dahulu">
+                  <select id="ticketCategoryFilter" class="filter-select" style="--select-width: 235px;" disabled title="Pilih Produk terlebih dahulu">
                     <option value="all">-- Pilih Produk Dahulu --</option>
                   </select>
                 </div>
@@ -1586,7 +1589,7 @@
                 <!-- Filter Prioritas -->
                 <div class="filter-group-item">
                   <label for="ticketPriorityFilter" class="filter-group-label">Prioritas:</label>
-                  <select id="ticketPriorityFilter" class="filter-select" style="max-width: 190px;">
+                  <select id="ticketPriorityFilter" class="filter-select" style="--select-width: 190px;">
                     <option value="all">Semua Prioritas</option>
                     <option value="P0">P0 - Kritis (Critical)</option>
                     <option value="P1">P1 - Tinggi (High)</option>
@@ -1597,9 +1600,9 @@
                 </div>
 
                 <!-- Filter Rentang Tanggal (Date Range) -->
-                <div class="filter-group-item" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <div class="filter-group-item date-range">
                   <label for="ticketDatePreset" class="filter-group-label">Tanggal:</label>
-                  <select id="ticketDatePreset" class="filter-select" style="max-width: 135px;" title="Pilihan Cepat Waktu">
+                  <select id="ticketDatePreset" class="filter-select" style="--select-width: 135px;" title="Pilihan Cepat Waktu">
                     <option value="all">Semua Waktu</option>
                     <option value="today">Hari Ini</option>
                     <option value="7days">7 Hari Terakhir</option>
@@ -1617,12 +1620,12 @@
                   ↺ Reset Filter
                 </button>
               </div>
-            </div>
+            </details>
 
             <!-- Table Container -->
-            <div class="table-responsive" style="margin-top: 0.85rem;">
+            <div tabindex="0" role="region" aria-labelledby="ticketingTableCaption" class="table-responsive" style="margin-top: 0.85rem;">
               <table class="fleet-table" id="ticketTable">
-                <caption class="sr-only">Daftar Tiket Kendala GLPI 3 Bulan Terakhir</caption>
+                <caption id="ticketingTableCaption" class="sr-only">Daftar Tiket Kendala GLPI 3 Bulan Terakhir</caption>
                 <thead>
                   <tr>
                     <th scope="col" style="width: 40px; text-align: center;">No</th>
@@ -1784,7 +1787,8 @@
             </div>
 
             <!-- Filters Bar Grid -->
-            <div class="backup-filters">
+            <details class="table-filters" open>
+              <summary>Filter server backup<span class="filters-active">Aktif</span></summary>
               <div class="backup-pill-row">
                 <span class="backup-pill-label">Filter Status:</span>
                 <div class="filter-pills-group">
@@ -1852,15 +1856,15 @@
                   ↺ Reset Filter
                 </button>
               </div>
-            </div>
+            </details>
 
             <!-- Table Container -->
-            <div class="table-responsive" style="margin-top: 0.85rem;">
+            <div tabindex="0" role="region" aria-labelledby="backupTableCaption" class="table-responsive" style="margin-top: 0.85rem;">
               <table class="fleet-table backup-fleet-table" id="backupTable">
-                <caption class="sr-only">Tabel Status Server Backup dan Replikasi High Availability PARKEE</caption>
+                <caption id="backupTableCaption" class="sr-only">Tabel Status Server Backup dan Replikasi High Availability PARKEE</caption>
                 <thead>
                   <tr>
-                    <th scope="col" class="sortable" aria-sort="none" data-backup-sort="loc" style="min-width: 230px;"><button type="button" class="th-sort-btn"><span class="th-label">Nama Lokasi</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="sortable" aria-sort="none" data-backup-sort="loc"><button type="button" class="th-sort-btn"><span class="th-label">Nama Lokasi</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
                     <th scope="col" class="sortable" aria-sort="none" data-backup-sort="code" style="width: 100px; text-align: center;"><button type="button" class="th-sort-btn"><span class="th-label">Unique Code</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
                     <th scope="col" class="sortable" aria-sort="none" data-backup-sort="status" style="width: 130px; text-align: center;"><button type="button" class="th-sort-btn"><span class="th-label">Status</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>
                     <th scope="col" class="sortable" aria-sort="none" data-backup-sort="p2p" style="width: 140px; text-align: center;"><button type="button" class="th-sort-btn"><span class="th-label">P2P</span> <span class="sort-icon" aria-hidden="true">⇅</span></button></th>

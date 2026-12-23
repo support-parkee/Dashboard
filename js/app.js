@@ -3,6 +3,8 @@
  * Author: PARKEE Infrastructure & Support Engineering
  */
 
+const compactLayout = window.matchMedia('(width < 900px)');
+
 const App = {
   // Data stores
   locations: [],
@@ -885,22 +887,18 @@ const App = {
   initSidebarToggle() {
     const appContainer = document.querySelector('.app-container');
     const sidebar = document.getElementById('appSidebar');
-    const mainContent = document.getElementById('mainContent');
+    const mainPanel = document.querySelector('.app-main');
     const toggleBtn = document.getElementById('sidebarToggleBtn');
     const collapseBtn = document.getElementById('sidebarCollapseBtn');
     const backdrop = document.getElementById('sidebarBackdrop');
 
     if (!appContainer || !sidebar) return;
 
-    const mobileQuery = window.matchMedia ? window.matchMedia('(max-width: 899px)') : null;
-    const isMobileViewport = () => mobileQuery ? mobileQuery.matches : window.innerWidth < 900;
-
     const syncSidebarA11y = () => {
-      const mobile = isMobileViewport();
-      if (mobile) {
+      if (compactLayout.matches) {
         const isOpen = sidebar.classList.contains('open');
         sidebar.inert = !isOpen;
-        if (mainContent) mainContent.inert = isOpen;
+        if (mainPanel) mainPanel.inert = isOpen;
         if (toggleBtn) {
           toggleBtn.setAttribute('aria-expanded', String(isOpen));
           toggleBtn.title = isOpen ? 'Tutup Sidebar' : 'Tampilkan Sidebar (Ctrl+B)';
@@ -912,7 +910,7 @@ const App = {
         sidebar.classList.remove('open');
         if (backdrop) backdrop.classList.remove('active');
         sidebar.inert = isCollapsed;
-        if (mainContent) mainContent.inert = false;
+        if (mainPanel) mainPanel.inert = false;
         if (toggleBtn) {
           toggleBtn.setAttribute('aria-expanded', String(expanded));
           toggleBtn.title = isCollapsed ? 'Tampilkan Sidebar (Ctrl+B)' : 'Sembunyikan Sidebar (Ctrl+B)';
@@ -921,7 +919,7 @@ const App = {
       }
     };
 
-    const closeMobileDrawer = (restoreFocus = false) => {
+    this.closeMobileDrawer = (restoreFocus = false) => {
       sidebar.classList.remove('open');
       if (backdrop) backdrop.classList.remove('active');
       syncSidebarA11y();
@@ -930,13 +928,13 @@ const App = {
 
     // Restore desktop preference from localStorage
     const isSavedCollapsed = localStorage.getItem('parkee_sidebar_collapsed') === 'true';
-    if (isSavedCollapsed && !isMobileViewport()) {
+    if (isSavedCollapsed) {
       appContainer.classList.add('sidebar-collapsed');
     }
     syncSidebarA11y();
 
     const toggleSidebar = () => {
-      if (isMobileViewport()) {
+      if (compactLayout.matches) {
         const isOpen = sidebar.classList.toggle('open');
         if (backdrop) backdrop.classList.toggle('active', isOpen);
         syncSidebarA11y();
@@ -959,23 +957,24 @@ const App = {
 
     if (toggleBtn) toggleBtn.addEventListener('click', toggleSidebar);
     if (collapseBtn) collapseBtn.addEventListener('click', () => {
-      if (isMobileViewport()) closeMobileDrawer(true);
+      if (compactLayout.matches) this.closeMobileDrawer(true);
       else toggleSidebar();
     });
 
     if (backdrop) {
-      backdrop.addEventListener('click', () => closeMobileDrawer(true));
+      backdrop.addEventListener('click', () => this.closeMobileDrawer(true));
     }
 
-    if (mobileQuery) {
-      mobileQuery.addEventListener('change', syncSidebarA11y);
-    }
+    compactLayout.addEventListener('change', syncSidebarA11y);
+    document.getElementById('sidebarLockBtn')?.addEventListener('click', () => {
+      if (compactLayout.matches) this.closeMobileDrawer();
+    });
 
     // Keyboard shortcuts: Escape closes mobile drawer; Ctrl/Cmd + B toggles sidebar
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isMobileViewport() && sidebar.classList.contains('open')) {
+      if (e.key === 'Escape' && compactLayout.matches && sidebar.classList.contains('open')) {
         e.preventDefault();
-        closeMobileDrawer(true);
+        this.closeMobileDrawer(true);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
@@ -994,7 +993,13 @@ const App = {
     const topTitle = document.getElementById('topBarTitle');
     const crumbCurrent = document.getElementById('crumbCurrent');
     const mainContent = document.getElementById('mainContent');
-    const toggleBtn = document.getElementById('sidebarToggleBtn');
+    const syncFilters = () => {
+      document.querySelectorAll('.table-filters').forEach(panel => {
+        panel.open = !compactLayout.matches;
+      });
+    };
+    syncFilters();
+    compactLayout.addEventListener('change', syncFilters);
 
     const metaMap = {
       dashboard: { title: 'Dashboard (1 Bulan Terakhir)', crumb: 'GLPI Assistance Tickets' },
@@ -1037,15 +1042,10 @@ const App = {
           if (crumbCurrent) crumbCurrent.textContent = metaMap[view].crumb;
         }
 
-        // Close mobile drawer if open
-        const sidebar = document.getElementById('appSidebar');
-        if (sidebar) sidebar.classList.remove('open');
-        const backdrop = document.getElementById('sidebarBackdrop');
-        if (backdrop) backdrop.classList.remove('active');
-        if (window.innerWidth < 900) {
-          if (sidebar) sidebar.inert = true;
-          if (mainContent) mainContent.inert = false;
-          if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+        if (compactLayout.matches) {
+          this.closeMobileDrawer();
+          mainContent.focus({ preventScroll: true });
+          window.scrollTo({ top: 0, behavior: 'instant' });
         }
 
         this.renderActiveView();
@@ -3426,6 +3426,24 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
       }
     }
 
+    // Chart.js limits the category axis to half the canvas width.
+    function wrapBarLabel(value) {
+      const text = String(this.getLabelForValue(value));
+      const limit = this.chart.width / 2 - 20;
+      const ctx = this.chart.ctx;
+      ctx.save();
+      ctx.font = '600 11px ' + Chart.defaults.font.family;
+      const lines = [''];
+      for (const word of text.split(' ')) {
+        const last = lines.length - 1;
+        const line = (lines[last] + ' ' + word).trim();
+        if (lines[last] && ctx.measureText(line).width > limit) lines.push(word);
+        else lines[last] = line;
+      }
+      ctx.restore();
+      return lines;
+    }
+
     // 4. Chart Top 8 Categories (Horizontal Bar)
     const canvasCats = document.getElementById('chartDashCategories');
     if (canvasCats) {
@@ -3467,7 +3485,8 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
               grid: { display: false },
               ticks: {
                 color: tc.textColor,
-                font: { size: 11, weight: '600' }
+                font: { size: 11, weight: '600' },
+                callback: wrapBarLabel
               }
             }
           }
@@ -3520,7 +3539,8 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
               grid: { display: false },
               ticks: {
                 color: tc.textColor,
-                font: { size: 11, weight: '600' }
+                font: { size: 11, weight: '600' },
+                callback: wrapBarLabel
               }
             }
           }
@@ -3656,6 +3676,10 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
                 <line x1="10" y1="14" x2="21" y2="3"></line>
               </svg>
             </a>
+            <div class="ticket-preview" aria-hidden="true">
+              <strong>${eLoc}</strong>
+              <span>${eTitle}</span>
+            </div>
           </td>
           <td style="font-size: 0.76rem; color: var(--text-secondary); white-space: nowrap; font-family: var(--font-mono);">
             ${eOpenDate}
@@ -4486,6 +4510,10 @@ Keterangan: ${fullNotes}${item.conn_note ? ' (' + item.conn_note + ')' : ''}`;
                 <line x1="10" y1="14" x2="21" y2="3"></line>
               </svg>
             </a>
+            <div class="ticket-preview" aria-hidden="true">
+              <strong>${eLoc}</strong>
+              <span>${eTitle}</span>
+            </div>
           </td>
           <td style="font-size: 0.76rem; color: var(--text-secondary); white-space: nowrap; font-family: var(--font-mono);">
             ${eOpenDate}
@@ -6711,7 +6739,7 @@ GLPI: https://parkee-ticket.nusa.technology/front/ticket.form.php?id=${t.id}`;
 
     // CORE VISIBILITY & POSITIONING LOGIC
     const checkFloatingScrollbar = () => {
-      const wrappers = document.querySelectorAll(
+      const wrappers = compactLayout.matches ? [] : document.querySelectorAll(
         '.table-responsive, .table-container, .client-table-wrap'
       );
       const vh = window.innerHeight;
@@ -6754,7 +6782,7 @@ GLPI: https://parkee-ticket.nusa.technology/front/ticket.form.php?id=${t.id}`;
       // Calculate position and width
       const paddingX = 16;
       const left = Math.round(Math.max(paddingX, candidateRect.left + 8));
-      const rightMargin = (window.innerWidth >= 900) ? 140 : 16;
+      const rightMargin = 140;
       const maxWidth = window.innerWidth - left - rightMargin;
       const width = Math.round(Math.min(candidateRect.width - 16, maxWidth));
 
