@@ -169,7 +169,7 @@ def resolve_sheet_name():
     return DEFAULT_SHEET_NAME
 
 
-def fetch_sheet_rows(sheet_name):
+def fetch_sheet_rows(sheet_name, write_cache=True):
     raw_path = os.path.join(DATA_DIR, "server_backup_raw.json")
     print(f"[*] Fetching live sheet rows from '{sheet_name}' via Composio...", flush=True)
     live_data = call_composio("GOOGLESHEETS_BATCH_GET", {
@@ -179,10 +179,13 @@ def fetch_sheet_rows(sheet_name):
     if live_data and isinstance(live_data.get("valueRanges"), list) and live_data["valueRanges"]:
         values = live_data["valueRanges"][0].get("values", [])
         if len(values) > 1:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            with open(raw_path, "w", encoding="utf-8") as f:
-                json.dump(values, f, indent=2, ensure_ascii=False)
-            print(f"[+] Fetched {len(values) - 1} live backup rows from Google Sheets and cached to {raw_path}.", flush=True)
+            if write_cache:
+                os.makedirs(DATA_DIR, exist_ok=True)
+                with open(raw_path, "w", encoding="utf-8") as f:
+                    json.dump(values, f, indent=2, ensure_ascii=False)
+                print(f"[+] Fetched {len(values) - 1} live backup rows from Google Sheets and cached to {raw_path}.", flush=True)
+            else:
+                print(f"[+] Fetched {len(values) - 1} live backup rows from Google Sheets (dry-run; cache untouched).", flush=True)
             return values
 
     if os.path.exists(raw_path):
@@ -392,15 +395,14 @@ def extract_ssh_hostname(stdout_str):
     return ""
 
 
-def connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry):
-    """
-    Multi-Tier SSH connection engine:
-      Tier 1: Primary Teleport (tsh ssh support@server-<code>)
-      Tier 2: Primary ZeroTier IP fallback (ssh support@<zt_ip> key -> sshpass)
-      Tier 3: Backup Teleport direct fallback (tsh ssh support@server-backup-<code>)
-    """
+CONNECT_MAX_ATTEMPTS = 2
+CONNECT_RETRY_DELAY_SEC = 5
+
+
+def _try_connect_once(code, loc_name, row_idx, teleport_nodes, zt_entry, attempt=1):
     repmgr_cmd = 'echo "__SSH_OK__:$(hostname)"; timeout 12 repmgr -f /etc/repmgr-local.conf cluster show 2>&1'
     primary_host = f"server-{code}"
+    tag = f" [attempt {attempt}/{CONNECT_MAX_ATTEMPTS}]" if attempt > 1 else ""
 
     # Tier 1: Primary Teleport
     if (not teleport_nodes) or (primary_host in teleport_nodes):
@@ -413,9 +415,9 @@ def connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry):
         rc, out, err, timed_out = run_via_transport(t_tsh, repmgr_cmd, timeout=20)
         if extract_ssh_hostname(out):
             return t_tsh, out
-        print(f"[i] Row {row_idx} ({code}): Teleport {primary_host} gagal ({'timeout' if timed_out else f'rc={rc}'}); mencoba ZeroTier fallback...", flush=True)
+        print(f"[i] Row {row_idx} ({code}){tag}: Teleport {primary_host} gagal ({'timeout' if timed_out else f'rc={rc}'}); mencoba ZeroTier fallback...", flush=True)
     else:
-        print(f"[i] Row {row_idx} ({code}): primary {primary_host} tidak ada di Teleport; mencoba ZeroTier fallback...", flush=True)
+        print(f"[i] Row {row_idx} ({code}){tag}: primary {primary_host} tidak ada di Teleport; mencoba ZeroTier fallback...", flush=True)
 
     # Tier 2: ZeroTier IP fallback
     candidates = []
@@ -480,6 +482,28 @@ def connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry):
 
     if backup_hit is not None:
         return backup_hit
+
+    return None, ""
+
+
+def connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry):
+    """
+    Multi-Tier SSH connection engine with retry on transient timeout:
+      Tier 1: Primary Teleport (tsh ssh support@server-<code>)
+      Tier 2: Primary ZeroTier IP fallback (ssh support@<zt_ip> key -> sshpass)
+      Tier 3: Backup Teleport direct fallback (tsh ssh support@server-backup-<code> / server-<code>-backup)
+    """
+    for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
+        transport, out = _try_connect_once(code, loc_name, row_idx, teleport_nodes, zt_entry, attempt=attempt)
+        if transport is not None:
+            return transport, out
+        if attempt < CONNECT_MAX_ATTEMPTS:
+            print(
+                f"[i] Row {row_idx} ({code}): semua tier SSH gagal pada percobaan {attempt}/{CONNECT_MAX_ATTEMPTS}; "
+                f"retry dalam {CONNECT_RETRY_DELAY_SEC}s...",
+                flush=True,
+            )
+            time.sleep(CONNECT_RETRY_DELAY_SEC)
 
     return None, ""
 
@@ -650,15 +674,36 @@ def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
     # 1. Multi-tier SSH connect and run repmgr
     transport, rep_out = connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry)
     if transport is None:
-        result["replication"] = "Not Streaming"
-        result["p2p"] = "Not Connected"
-        result["status"] = "Tidak Aktif"
-        result["autopromote"] = "No"
-        result["replag"] = "-"
-        result["conn_note"] = "Local & P2P tidak connect"
+        prev_status = (row_info.get("status") or "").strip()
+        prev_p2p = (row_info.get("p2p") or "").strip()
+        prev_repl = (row_info.get("replication") or "").strip()
+        prev_auto = (row_info.get("autopromote") or "").strip()
+        prev_lag = (row_info.get("replag") or "").strip()
+
+        has_prev_valid = any(v and v != "-" for v in (prev_status, prev_p2p, prev_repl, prev_auto))
+        if has_prev_valid:
+            result["status"] = prev_status or "Tidak Aktif"
+            result["p2p"] = prev_p2p or "Not Connected"
+            result["replication"] = prev_repl or "Not Streaming"
+            result["autopromote"] = prev_auto or "No"
+            result["replag"] = prev_lag or "-"
+            result["conn_note"] = "SSH timeout saat audit (status sebelumnya dipertahankan)"
+            result["audit_via"] = "Unreachable (preserved)"
+        else:
+            result["replication"] = "Not Streaming"
+            result["p2p"] = "Not Connected"
+            result["status"] = "Tidak Aktif"
+            result["autopromote"] = "No"
+            result["replag"] = "-"
+            result["conn_note"] = "Local & P2P tidak connect"
+            result["audit_via"] = "Unreachable"
         result["note_col_s"] = row_info.get("col_s_note", "").strip()
-        result["audit_via"] = "Unreachable"
-        print(f"[+] Row {row_idx} Done: {loc_name} | Via: Unreachable | Repl: Not Streaming | Auto: No | Lag: - | P2P: Not Connected", flush=True)
+        print(
+            f"[+] Row {row_idx} Done: {loc_name} | Via: {result['audit_via']} | "
+            f"Repl: {result['replication']} | Auto: {result['autopromote']} | "
+            f"Lag: {result['replag']} | P2P: {result['p2p']}",
+            flush=True,
+        )
         return result
 
     result["audit_via"] = transport["label"]
@@ -677,14 +722,23 @@ def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
         probe_script = build_primary_probe_script(code, probe_ip_p2p, ip_local, ssh_pass)
 
     try:
-        rc, probe_out, probe_err, timed_out = run_via_transport(
-            transport,
-            "python3",
-            stdin_bytes=probe_script.replace(chr(13) + chr(10), chr(10)).encode("utf-8"),
-            timeout=30,
-        )
-        if timed_out:
-            raise TimeoutError("Probe timed out")
+        probe_payload = probe_script.replace(chr(13) + chr(10), chr(10)).encode("utf-8")
+        timed_out = False
+        probe_out = ""
+        for p_attempt in range(1, 3):
+            rc, probe_out, probe_err, timed_out = run_via_transport(
+                transport,
+                "python3",
+                stdin_bytes=probe_payload,
+                timeout=30,
+            )
+            if not timed_out and ("P2P_STATUS:" in probe_out or "PAWDOG_STATUS:" in probe_out):
+                break
+            if p_attempt < 2:
+                print(f"[i] Row {row_idx} ({code}): probe gagal/timeout pada percobaan {p_attempt}/2; retry dalam 2s...", flush=True)
+                time.sleep(2)
+        if timed_out or ("P2P_STATUS:" not in probe_out and "PAWDOG_STATUS:" not in probe_out):
+            raise TimeoutError("Probe timed out or returned empty output")
 
         p2p_ok = "P2P_STATUS:1" in probe_out
         loc_ok = "LOCAL_STATUS:1" in probe_out
@@ -729,36 +783,93 @@ def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
 
     except Exception as e:
         print(f"[-] Probe error on {code} via {result['audit_via']}: {e}", flush=True)
-        result["p2p"] = "Not Connected"
-        result["autopromote"] = "No"
-        result["replag"] = "-"
-        result["conn_note"] = "Local & P2P tidak connect"
+        prev_status = (row_info.get("status") or "").strip()
+        prev_p2p = (row_info.get("p2p") or "").strip()
+        prev_auto = (row_info.get("autopromote") or "").strip()
+        prev_lag = (row_info.get("replag") or "").strip()
+        if result.get("replication") == "Streaming":
+            result["status"] = "Aktif"
+            result["p2p"] = prev_p2p or "Connected"
+            result["autopromote"] = prev_auto or "No"
+            result["replag"] = prev_lag if (prev_lag and prev_lag != "-") else "0s"
+            result["conn_note"] = "Probe timeout (status sebelumnya dipertahankan)"
+        elif any(v and v != "-" for v in (prev_status, prev_p2p, prev_auto)):
+            result["status"] = prev_status or "Tidak Aktif"
+            result["p2p"] = prev_p2p or "Not Connected"
+            result["autopromote"] = prev_auto or "No"
+            result["replag"] = prev_lag or "-"
+            result["conn_note"] = "Probe timeout (status sebelumnya dipertahankan)"
+        else:
+            result["p2p"] = "Not Connected"
+            result["autopromote"] = "No"
+            result["replag"] = "-"
+            result["conn_note"] = "Local & P2P tidak connect"
         result["note_col_s"] = row_info.get("col_s_note", "").strip()
 
     print(f"[+] Row {row_idx} Done: {loc_name} | Via: {result['audit_via']} | Repl: {result['replication']} | Auto: {result['autopromote']} | Lag: {result['replag']} | P2P: {result['p2p']}", flush=True)
     return result
 
 
-def update_google_sheet(audited_rows, sheet_name):
-    print(f"\n[*] Preparing batch updates for Google Sheet '{sheet_name}'...", flush=True)
-    sheet_values = []
-    for r in audited_rows:
-        row_val = [
-            r["loc_name"],
-            r["code"],
-            r["status"],
-            r["p2p"],
-            r["cable_type"],
-            r["teleport"],
-            r["ip_local"],
-            r["ip_p2p"],
-            r["replication"],
-            r["autopromote"],
-            r["replag"],
-            r["notes"]
-        ]
-        sheet_values.append(row_val)
+def _row_to_sheet_values(r):
+    return [
+        r["loc_name"],
+        r["code"],
+        r["status"],
+        r["p2p"],
+        r["cable_type"],
+        r["teleport"],
+        r["ip_local"],
+        r["ip_p2p"],
+        r["replication"],
+        r["autopromote"],
+        r["replag"],
+        r["notes"]
+    ]
 
+
+def _row_to_export_obj(r):
+    return {
+        "loc": r["loc_name"],
+        "code": r["code"],
+        "status": r["status"],
+        "p2p": r["p2p"],
+        "cable_type": r["cable_type"],
+        "teleport": r["teleport"],
+        "ip_local": r["ip_local"],
+        "ip_p2p": r["ip_p2p"],
+        "replication": r["replication"],
+        "autopromote": r["autopromote"],
+        "replag": r["replag"],
+        "notes": r["notes"],
+        "note_col_s": r.get("note_col_s", ""),
+        "conn_note": r.get("conn_note", ""),
+        "audit_via": r.get("audit_via", "")
+    }
+
+
+def update_google_sheet(audited_rows, sheet_name, is_partial=False):
+    print(f"\n[*] Preparing batch updates for Google Sheet '{sheet_name}'...", flush=True)
+    if is_partial:
+        ok_all = True
+        for r in audited_rows:
+            r_idx = r["row_idx"]
+            update_range = f"'{sheet_name}'!A{r_idx}:L{r_idx}"
+            print(f"[*] Pushing partial update to {update_range} via Composio ({COMPOSIO_ACCOUNT})...", flush=True)
+            resp = call_composio("GOOGLESHEETS_VALUES_UPDATE", {
+                "spreadsheet_id": SPREADSHEET_ID,
+                "range": update_range,
+                "value_input_option": "USER_ENTERED",
+                "values": [_row_to_sheet_values(r)]
+            })
+            if resp is None:
+                ok_all = False
+        if ok_all:
+            print(f"[✓] Google Sheet '{sheet_name}' partial update succeeded!", flush=True)
+        else:
+            print(f"[!] Warning: One or more partial Google Sheet updates failed.", flush=True)
+        return ok_all
+
+    sheet_values = [_row_to_sheet_values(r) for r in audited_rows]
     start_row = 4
     end_row = 4 + len(sheet_values) - 1
     update_range = f"'{sheet_name}'!A{start_row}:L{end_row}"
@@ -778,27 +889,32 @@ def update_google_sheet(audited_rows, sheet_name):
         return False
 
 
-def save_to_dashboard_json(audited_rows):
+def save_to_dashboard_json(audited_rows, is_partial=False):
     print(f"[*] Exporting dataset to {OUTPUT_JSON}...", flush=True)
-    export_data = []
-    for r in audited_rows:
-        export_data.append({
-            "loc": r["loc_name"],
-            "code": r["code"],
-            "status": r["status"],
-            "p2p": r["p2p"],
-            "cable_type": r["cable_type"],
-            "teleport": r["teleport"],
-            "ip_local": r["ip_local"],
-            "ip_p2p": r["ip_p2p"],
-            "replication": r["replication"],
-            "autopromote": r["autopromote"],
-            "replag": r["replag"],
-            "notes": r["notes"],
-            "note_col_s": r.get("note_col_s", ""),
-            "conn_note": r.get("conn_note", ""),
-            "audit_via": r.get("audit_via", "")
-        })
+    if is_partial and os.path.exists(OUTPUT_JSON):
+        with open(OUTPUT_JSON, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+        by_code = {norm_code(r["code"]): _row_to_export_obj(r) for r in audited_rows if r.get("code")}
+        by_loc = {r["loc_name"]: _row_to_export_obj(r) for r in audited_rows}
+        export_data = []
+        replaced = set()
+        for item in existing:
+            nc = norm_code(item.get("code", ""))
+            loc = item.get("loc", "")
+            if nc in by_code:
+                export_data.append(by_code[nc])
+                replaced.add(nc)
+            elif loc in by_loc:
+                export_data.append(by_loc[loc])
+                replaced.add(loc)
+            else:
+                export_data.append(item)
+        for r in audited_rows:
+            nc = norm_code(r["code"])
+            if nc not in replaced and r["loc_name"] not in replaced:
+                export_data.append(_row_to_export_obj(r))
+    else:
+        export_data = [_row_to_export_obj(r) for r in audited_rows]
 
     os.makedirs(DATA_DIR, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix=".bkp_", suffix=".json", dir=DATA_DIR)
@@ -838,7 +954,7 @@ def main(argv=None):
 
     sheet_name = resolve_sheet_name()
     print(f"[*] Target Sheet (gid={SHEET_GID}): '{sheet_name}'", flush=True)
-    raw_rows = fetch_sheet_rows(sheet_name)
+    raw_rows = fetch_sheet_rows(sheet_name, write_cache=not dry_run)
     if not raw_rows or len(raw_rows) <= 1:
         print("[-] No rows retrieved from sheet. Aborting.", flush=True)
         sys.exit(1)
@@ -909,8 +1025,9 @@ def main(argv=None):
         print("\n[DRY-RUN] Skipping Google Sheet update and server_backup.json write.", flush=True)
         print(json.dumps(audited_rows, indent=2, ensure_ascii=False), flush=True)
     else:
-        update_google_sheet(audited_rows, sheet_name)
-        save_to_dashboard_json(audited_rows)
+        is_partial = bool(filter_codes)
+        update_google_sheet(audited_rows, sheet_name, is_partial=is_partial)
+        save_to_dashboard_json(audited_rows, is_partial=is_partial)
 
     print("\n[✓] ALL TASKS COMPLETED SUCCESSFULLY!", flush=True)
 
