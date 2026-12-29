@@ -151,12 +151,15 @@ def fetch_telemetry():
         print("Error: GRAFANA_PASS not configured in .env or environment.", file=sys.stderr)
         return False
 
+    cpu_hwmon = 'node_hwmon_temp_celsius{chip=~".*coretemp.*|.*k10temp.*|.*zenpower.*"}'
+    cpu_thermal = 'node_thermal_zone_temp{type="x86_pkg_temp"}'
+    combined_cpu = f"max by (instance) ({cpu_hwmon}) or max by (instance) ({cpu_thermal})"
     query_plan = [
-        ("max by (instance) (node_hwmon_temp_celsius) or max by (instance) (node_thermal_zone_temp)", 45, "40s", 8, "combined (hwmon or thermal)"),
-        ("max by (instance) (node_hwmon_temp_celsius) or max by (instance) (node_thermal_zone_temp)", 60, "55s", 15, "combined (hwmon or thermal)"),
-        ("max by (instance) (node_hwmon_temp_celsius) or max by (instance) (node_thermal_zone_temp)", 75, "70s", 20, "combined (hwmon or thermal)"),
-        ("max by (instance) (node_hwmon_temp_celsius)", 60, "55s", 25, "hwmon fallback"),
-        ("max by (instance) (node_thermal_zone_temp)", 60, "55s", 0, "thermal_zone fallback"),
+        (combined_cpu, 45, "40s", 8, "combined CPU (hwmon or x86_pkg_temp)"),
+        (combined_cpu, 60, "55s", 15, "combined CPU (hwmon or x86_pkg_temp)"),
+        (combined_cpu, 75, "70s", 20, "combined CPU (hwmon or x86_pkg_temp)"),
+        (f"max by (instance) ({cpu_hwmon})", 60, "55s", 25, "CPU hwmon fallback"),
+        (f"max by (instance) ({cpu_thermal})", 60, "55s", 0, "CPU thermal_zone fallback"),
     ]
     max_attempts = len(query_plan)
     opener = None
