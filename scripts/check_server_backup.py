@@ -646,16 +646,7 @@ def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
     teleport_online = any(h in teleport_nodes for h in backup_hostnames)
     result["teleport"] = "Yes" if teleport_online else "No"
 
-    if any(k in status_raw.lower() for k in ["belum ada aset", "blocking", "asset sampai"]):
-        result["status"] = status_raw or "Belum ada aset"
-        result["p2p"] = "Not Connected"
-        result["replication"] = "Not Streaming"
-        result["autopromote"] = "No"
-        result["replag"] = "-"
-        result["conn_note"] = ""
-        result["note_col_s"] = row_info.get("col_s_note", "")
-        result["audit_via"] = ""
-        return result
+    is_pending_asset = any(k in status_raw.lower() for k in ["belum ada aset", "blocking", "asset sampai"])
 
     if not code:
         result["status"] = status_raw or "Tidak Diketahui"
@@ -674,6 +665,17 @@ def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
     # 1. Multi-tier SSH connect and run repmgr
     transport, rep_out = connect_and_run_repmgr(code, loc_name, row_idx, teleport_nodes, zt_entry)
     if transport is None:
+        if is_pending_asset:
+            result["status"] = status_raw or "Belum ada aset"
+            result["p2p"] = "Not Connected"
+            result["replication"] = "Not Streaming"
+            result["autopromote"] = "No"
+            result["replag"] = "-"
+            result["conn_note"] = ""
+            result["note_col_s"] = row_info.get("col_s_note", "").strip()
+            result["audit_via"] = ""
+            print(f"[+] Row {row_idx} Done: {loc_name} | Pending asset (SSH unreachable, status preserved)", flush=True)
+            return result
         prev_status = (row_info.get("status") or "").strip()
         prev_p2p = (row_info.get("p2p") or "").strip()
         prev_repl = (row_info.get("replication") or "").strip()
@@ -743,6 +745,17 @@ def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
         p2p_ok = "P2P_STATUS:1" in probe_out
         loc_ok = "LOCAL_STATUS:1" in probe_out
 
+        if is_pending_asset and not (is_streaming or p2p_ok or loc_ok or teleport_online):
+            result["status"] = status_raw or "Belum ada aset"
+            result["p2p"] = "Not Connected"
+            result["replication"] = "Not Streaming"
+            result["autopromote"] = "No"
+            result["replag"] = "-"
+            result["conn_note"] = ""
+            result["note_col_s"] = row_info.get("col_s_note", "").strip()
+            print(f"[+] Row {row_idx} Done: {loc_name} | Via: {result['audit_via']} | Pending asset (no backup detected, status preserved)", flush=True)
+            return result
+
         if p2p_ok:
             result["p2p"] = "Connected"
             result["status"] = "Aktif"
@@ -787,7 +800,14 @@ def check_single_server(row_info, teleport_nodes, zt_by_code, zt_by_loc):
         prev_p2p = (row_info.get("p2p") or "").strip()
         prev_auto = (row_info.get("autopromote") or "").strip()
         prev_lag = (row_info.get("replag") or "").strip()
-        if result.get("replication") == "Streaming":
+        if is_pending_asset and not (is_streaming or teleport_online):
+            result["status"] = status_raw or "Belum ada aset"
+            result["p2p"] = "Not Connected"
+            result["replication"] = "Not Streaming"
+            result["autopromote"] = "No"
+            result["replag"] = "-"
+            result["conn_note"] = ""
+        elif result.get("replication") == "Streaming":
             result["status"] = "Aktif"
             result["p2p"] = prev_p2p or "Connected"
             result["autopromote"] = prev_auto or "No"
