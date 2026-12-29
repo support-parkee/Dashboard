@@ -151,15 +151,15 @@ def fetch_telemetry():
         print("Error: GRAFANA_PASS not configured in .env or environment.", file=sys.stderr)
         return False
 
-    cpu_hwmon = 'avg_over_time(node_hwmon_temp_celsius{chip=~".*coretemp.*|.*k10temp.*|.*zenpower.*"}[1m])'
-    cpu_thermal = 'avg_over_time(node_thermal_zone_temp{type="x86_pkg_temp"}[1m])'
+    cpu_hwmon = 'avg_over_time(node_hwmon_temp_celsius{chip=~".*coretemp.*|.*k10temp.*|.*zenpower.*"}[5m])'
+    cpu_thermal = 'avg_over_time(node_thermal_zone_temp{type="x86_pkg_temp"}[5m])'
     combined_cpu = f"max by (instance) ({cpu_hwmon}) or max by (instance) ({cpu_thermal})"
     query_plan = [
-        (combined_cpu, 45, "40s", 8, "combined CPU 1m avg (hwmon or x86_pkg_temp)"),
-        (combined_cpu, 60, "55s", 15, "combined CPU 1m avg (hwmon or x86_pkg_temp)"),
-        (combined_cpu, 75, "70s", 20, "combined CPU 1m avg (hwmon or x86_pkg_temp)"),
-        (f"max by (instance) ({cpu_hwmon})", 60, "55s", 25, "CPU 1m avg hwmon fallback"),
-        (f"max by (instance) ({cpu_thermal})", 60, "55s", 0, "CPU 1m avg thermal_zone fallback"),
+        (combined_cpu, 45, "40s", 8, "combined CPU 5m avg (hwmon or x86_pkg_temp)"),
+        (combined_cpu, 60, "55s", 15, "combined CPU 5m avg (hwmon or x86_pkg_temp)"),
+        (combined_cpu, 75, "70s", 20, "combined CPU 5m avg (hwmon or x86_pkg_temp)"),
+        (f"max by (instance) ({cpu_hwmon})", 60, "55s", 25, "CPU 5m avg hwmon fallback"),
+        (f"max by (instance) ({cpu_thermal})", 60, "55s", 0, "CPU 5m avg thermal_zone fallback"),
     ]
     max_attempts = len(query_plan)
     opener = None
